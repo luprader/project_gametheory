@@ -14,7 +14,9 @@ dependencies = [
     "ipykernel>=7.3.0",
     "matplotlib>=3.11.1",
     "nbconvert>=7.17.1",
+    "networkx>=3.7",
     "numpy>=2.5.3",
+    "pygraphviz>=2.0.4",
     "scipy>=1.18.1",
 ]
 
@@ -22,6 +24,7 @@ dependencies = [
 dev = [
     "pyrefly>=1.2.0",
     "ruff>=0.16.6",
+    "types-networkx>=3.6.1.20261126",
 ]
 
 [tool.ruff]
