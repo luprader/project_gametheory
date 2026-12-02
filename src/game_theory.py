@@ -5,7 +5,11 @@ from collections.abc import Sequence
 import networkx as nx
 
 from balance_puzzle import (
+    BeliefState,
     Coin,
+    CounterfeitType,
+    Measurement,
+    Type,
     get_outcome,
     possible_belief_states,
     possible_measurements,
@@ -15,47 +19,65 @@ __all__ = ["build_extensive_form"]
 
 
 def build_extensive_form(
-    counterfeit_type: Coin,
+    counterfeit_type: CounterfeitType,
     coins: Sequence[Coin],
 ) -> nx.DiGraph:
-    """Build the finite measurement tree for a given counterfeit type.
+    """Build the finite measurement tree for a counterfeit scenario.
 
-    Each node records the types still consistent with the measurements made
-    along that path. An edge chooses one unused measurement and records the
-    deterministic outcome under ``counterfeit_type``. A branch ends when the
-    counterfeit is identified or when every remaining measurement leaves the
-    belief state unchanged. Since measurements cannot repeat on a path, the
-    tree is finite.
+    A string denotes a single counterfeit coin; an iterable of labels denotes
+    a scenario with multiple counterfeit coins. Each node records scenarios still
+    consistent with observations. Measurements are unique along each path, and
+    branches stop when the scenario is identified or no unused measurement can
+    shrink the belief state.
 
     Args:
-        counterfeit_type: The coin that is counterfeit and heavier.
-        coins: Coin labels; possible measurements and belief states are
-            derived using :mod:`balance_puzzle`.
+        counterfeit_type: The counterfeit coin or set of counterfeit coins.
+        coins: All coin labels. Measurements and belief states are derived from
+            this list and the selected scenario's counterfeit count.
 
     Returns:
         A directed tree with node attributes ``belief_state``, ``sequence``,
         ``used_measurements``, ``depth``, ``identified``, and ``converged``.
-        Edges have ``measurement`` and ``outcome`` attributes.
+        Terminal sibling nodes with the same belief state are combined. Their
+        incoming edges store ``measurement`` and ``outcome`` as parallel lists.
+        Combined leaves also record all histories in ``sequences`` and all
+        used-measurement sets in ``used_measurement_sets``; the singular node
+        attributes retain the first history for compatibility.
 
     Raises:
         ValueError: If the selected type is not among ``coins``.
 
     """
+    counterfeit_coins: Type = (
+        (counterfeit_type,)
+        if isinstance(counterfeit_type, str)
+        else tuple(sorted(set(counterfeit_type)))
+    )
+    if not counterfeit_coins:
+        msg = "a counterfeit type must contain at least one coin"
+        raise ValueError(msg)
+
     available = possible_measurements(coins)
-    types = tuple(sorted(set(coins)))
-    belief_states = frozenset(possible_belief_states(coins))
-    if counterfeit_type not in types:
-        msg = f"counterfeit type {counterfeit_type!r} is not in the coin list"
+    belief_states = possible_belief_states(coins, len(counterfeit_coins))
+    initial_belief = max(belief_states, key=len)
+    if counterfeit_coins not in initial_belief:
+        msg = f"counterfeit type {counterfeit_coins!r} is not a valid coin subset"
         raise ValueError(msg)
 
     tree = nx.DiGraph(model="type-specific balance-puzzle extensive form")
-    tree.graph["counterfeit_type"] = counterfeit_type
+    tree.graph["counterfeit_type"] = counterfeit_coins
+    tree.graph["counterfeit_count"] = len(counterfeit_coins)
     tree.graph["measurements"] = available
     tree.graph["belief_states"] = tuple(
-        sorted(belief_states, key=lambda state: (len(state), tuple(sorted(state)))),
+        sorted(
+            belief_states,
+            key=lambda state: (
+                len(state),
+                tuple(sorted(tuple(sorted(scenario)) for scenario in state)),
+            ),
+        ),
     )
     tree.graph["root"] = 0
-    initial_belief = frozenset(types)
     tree.add_node(
         0,
         belief_state=initial_belief,
@@ -78,11 +100,16 @@ def build_extensive_form(
         for measurement in available:
             if measurement in used:
                 continue
-            outcome = get_outcome(measurement, counterfeit_type)
-            posterior = frozenset(
-                candidate
-                for candidate in belief
-                if get_outcome(measurement, candidate) == outcome
+            outcome = get_outcome(measurement, counterfeit_coins)
+            posterior = tuple(
+                sorted(
+                    (
+                        candidate
+                        for candidate in belief
+                        if get_outcome(measurement, candidate) == outcome
+                    ),
+                    key=lambda scenario: tuple(sorted(scenario)),
+                ),
             )
             transitions.append((measurement, outcome, posterior))
 
@@ -90,22 +117,77 @@ def build_extensive_form(
             tree.nodes[node]["converged"] = True
             continue
 
+        terminal_children: dict[BeliefState, int] = {}
         for measurement, outcome, posterior in transitions:
             sequence = (*tree.nodes[node]["sequence"], measurement)
+            used_measurements = used | {measurement}
+            remaining = tuple(
+                candidate
+                for candidate in available
+                if candidate not in used_measurements
+            )
+            child_is_identified = len(posterior) == 1
+            child_is_converged = not child_is_identified and not any(
+                _posterior_for(
+                    posterior,
+                    candidate_measurement,
+                    counterfeit_coins,
+                )
+                != posterior
+                for candidate_measurement in remaining
+            )
+            is_terminal = child_is_identified or child_is_converged
+
+            if is_terminal and posterior in terminal_children:
+                child = terminal_children[posterior]
+                tree.edges[node, child]["measurement"].append(measurement)
+                tree.edges[node, child]["outcome"].append(outcome)
+                tree.nodes[child]["sequences"].append(sequence)
+                tree.nodes[child]["used_measurement_sets"].append(used_measurements)
+                continue
+
             child = tree.number_of_nodes()
             tree.add_node(
                 child,
                 belief_state=posterior,
                 sequence=sequence,
-                used_measurements=used | {measurement},
+                sequences=[sequence],
+                used_measurements=used_measurements,
+                used_measurement_sets=[used_measurements],
                 depth=len(sequence),
-                identified=len(posterior) == 1,
-                converged=False,
+                identified=child_is_identified,
+                converged=child_is_converged,
             )
-            tree.add_edge(node, child, measurement=measurement, outcome=outcome)
-            pending.append(child)
+            tree.add_edge(
+                node,
+                child,
+                measurement=[measurement],
+                outcome=[outcome],
+            )
+            if is_terminal:
+                terminal_children[posterior] = child
+            else:
+                pending.append(child)
 
     return tree
+
+
+def _posterior_for(
+    belief: BeliefState,
+    measurement: Measurement,
+    counterfeit_type: Type,
+) -> BeliefState:
+    outcome = get_outcome(measurement, counterfeit_type)
+    return tuple(
+        sorted(
+            (
+                candidate
+                for candidate in belief
+                if get_outcome(measurement, candidate) == outcome
+            ),
+            key=lambda scenario: tuple(sorted(scenario)),
+        ),
+    )
 
 
 def extensive_to_normal_form(tree: nx.DiGraph) -> nx.DiGraph:
@@ -126,7 +208,8 @@ def extensive_to_normal_form(tree: nx.DiGraph) -> nx.DiGraph:
     """
     return nx.DiGraph()
 
-def payoff(belief_state: frozenset[Coin], identified: bool) -> float:
+
+def payoff(belief_state: BeliefState, identified: bool) -> float:
     # three payoff cases, information gain, identification, cumulative information gain ratio
 
     return 0.1

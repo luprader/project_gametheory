@@ -1,26 +1,30 @@
-"""Bayesian-game primitives for the one-heavier-counterfeit balance puzzle.
+"""Bayesian-game primitives for the balance puzzle with equal-weight counterfeits.
 
-Each counterfeit scenario is a type: the coin that is heavier. A belief state
-is the set of types still possible after the observed measurements.
+A type is the set of counterfeit coins. All counterfeit coins have the same
+positive weight difference from a genuine coin, so a weighing's result depends
+on the difference in counterfeit counts between its pans.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from itertools import combinations
 from math import log2
 from typing import Literal
 
 type Coin = str
-type Type = Coin
+type Type = tuple[Coin, ...]
+type CounterfeitType = Coin | Iterable[Coin]
 type Pan = tuple[Coin, ...]
 type Measurement = tuple[Pan, Pan]
-type BeliefState = frozenset[Type]
+type BeliefState = tuple[Type, ...]
 type Outcome = Literal[-1, 0, 1]
 
 __all__ = [
     "BeliefState",
     "Coin",
+    "CounterfeitType",
     "Measurement",
     "Outcome",
+    "Pan",
     "Type",
     "entropy",
     "get_outcome",
@@ -31,15 +35,7 @@ __all__ = [
 
 
 def possible_measurements(coins: Sequence[Coin]) -> tuple[Measurement, ...]:
-    """Return every equal-sized, disjoint, nonempty pan comparison.
-
-    Coins in each pan and the pans themselves are alphabetically ordered. The
-    returned tuple is also sorted, so its order is deterministic.
-
-    Raises:
-        ValueError: If coin labels are not unique.
-
-    """
+    """Return pan comparisons ordered by pan size, then alphabetically."""
     labels = tuple(sorted(coins))
     if len(set(labels)) != len(labels):
         msg = "coin labels must be unique"
@@ -51,17 +47,27 @@ def possible_measurements(coins: Sequence[Coin]) -> tuple[Measurement, ...]:
             remaining = tuple(coin for coin in labels if coin not in left)
             for right in combinations(remaining, size):
                 measurements.add((left, right) if left < right else (right, left))
-    return tuple(sorted(measurements))
+    return tuple(
+        sorted(
+            measurements,
+            key=lambda measurement: (len(measurement[0]), *measurement),
+        ),
+    )
 
 
-def get_outcome(measurement: Measurement, counterfeit_type: Type) -> Outcome:
-    """Return -1 for left-heavy, 0 for balance, and +1 for right-heavy."""
+def get_outcome(measurement: Measurement, counterfeit_type: CounterfeitType) -> Outcome:
+    """Return -1 for left-heavy, 0 for balance, and +1 for right-heavy.
+
+    A string denotes a one-coin type; an iterable of labels denotes a
+    multi-coin counterfeit type. Equal numbers of counterfeit coins on both
+    pans balance.
+    """
+    counterfeit_coins = _as_type(counterfeit_type)
     left, right = measurement
-    if counterfeit_type in left:
-        return -1
-    if counterfeit_type in right:
-        return 1
-    return 0
+    difference = sum(coin in counterfeit_coins for coin in left) - sum(
+        coin in counterfeit_coins for coin in right
+    )
+    return -1 if difference > 0 else 1 if difference < 0 else 0
 
 
 def entropy(belief: BeliefState) -> float:
@@ -94,17 +100,15 @@ def information_gain(measurement: Measurement, belief: BeliefState) -> float:
     return prior - expected_posterior
 
 
-def possible_belief_states(coins: Sequence[Coin]) -> list[BeliefState]:
-    """List all belief states reachable by conditioning on measurements.
+def possible_belief_states(
+    coins: Sequence[Coin],
+    counterfeit_count: int = 1,
+) -> tuple[BeliefState, ...]:
+    """Return reachable belief states as tuples, sorted by size and alphabetically.
 
-    The initial belief state contains every counterfeit type. Each measurement
-    partitions a belief state by its possible outcome; all nonempty resulting
-    states are included. Measurements may be repeated, so this computes the
-    finite closure over every measurement sequence.
-
-    Raises:
-        ValueError: If coin labels are duplicated or no coins are provided.
-
+    Each belief state is a tuple of candidate scenarios ordered by their coin
+    labels. The returned tuple is ordered by belief-state size, then by those
+    candidate scenarios.
     """
     labels = tuple(sorted(coins))
     if len(set(labels)) != len(labels):
@@ -113,23 +117,58 @@ def possible_belief_states(coins: Sequence[Coin]) -> list[BeliefState]:
     if not labels:
         msg = "at least one coin is required"
         raise ValueError(msg)
+    if not 1 <= counterfeit_count <= len(labels):
+        msg = "counterfeit_count must be between one and the number of coins"
+        raise ValueError(msg)
 
     measurements = possible_measurements(labels)
-    initial = frozenset(labels)
+    initial = tuple(
+        sorted(
+            (
+                tuple(counterfeits)
+                for counterfeits in combinations(labels, counterfeit_count)
+            ),
+            key=lambda scenario: tuple(sorted(scenario)),
+        ),
+    )
     states = {initial}
     pending = [initial]
     while pending:
-        belief = pending.pop()
+        belief_state = pending.pop()
         for measurement in measurements:
-            outcomes: dict[Outcome, set[Type]] = {}
-            for counterfeit in belief:
-                outcomes.setdefault(get_outcome(measurement, counterfeit), set()).add(
-                    counterfeit,
+            outcome_groups: dict[Outcome, set[Type]] = {}
+            for counterfeit_type in belief_state:
+                outcome = get_outcome(measurement, counterfeit_type)
+                outcome_groups.setdefault(outcome, set()).add(counterfeit_type)
+            for possible_types in outcome_groups.values():
+                posterior = tuple(
+                    sorted(
+                        possible_types,
+                        key=lambda scenario: tuple(sorted(scenario)),
+                    ),
                 )
-            for possible_types in outcomes.values():
-                posterior = frozenset(possible_types)
                 if posterior not in states:
                     states.add(posterior)
                     pending.append(posterior)
 
-    return sorted(states, key=lambda state: (len(state), tuple(sorted(state))))
+    return tuple(
+        sorted(
+            states,
+            key=lambda state: (
+                len(state),
+                tuple(tuple(sorted(scenario)) for scenario in state),
+            ),
+        ),
+    )
+
+
+def _as_type(counterfeit_type: CounterfeitType) -> Type:
+    scenario = (
+        (counterfeit_type,)
+        if isinstance(counterfeit_type, str)
+        else tuple(sorted(set(counterfeit_type)))
+    )
+    if not scenario:
+        msg = "a counterfeit type must contain at least one coin"
+        raise ValueError(msg)
+    return scenario
