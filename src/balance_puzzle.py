@@ -94,7 +94,7 @@ def information_gain(measurement: Measurement, belief: BeliefState) -> float:
         outcome = get_outcome(measurement, coin)
         partitions.setdefault(outcome, set()).add(coin)
     expected_posterior = sum(
-        (len(part) / len(belief)) * entropy(frozenset(part))
+        (len(part) / len(belief)) * entropy(tuple(part))
         for part in partitions.values()
     )
     return prior - expected_posterior
