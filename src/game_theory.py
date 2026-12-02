@@ -1,6 +1,7 @@
 """Type-specific extensive forms for the balance-puzzle Bayesian game."""
 
 from collections.abc import Sequence
+from typing import Literal
 
 import networkx as nx
 
@@ -10,12 +11,15 @@ from balance_puzzle import (
     CounterfeitType,
     Measurement,
     Type,
+    entropy,
     get_outcome,
     possible_belief_states,
     possible_measurements,
 )
 
-__all__ = ["build_extensive_form"]
+type PayoffMode = Literal["identification", "information_gain", "cumulative_ratio"]
+
+__all__ = ["build_extensive_form", "payoff"]
 
 
 def build_extensive_form(
@@ -209,7 +213,42 @@ def extensive_to_normal_form(tree: nx.DiGraph) -> nx.DiGraph:
     return nx.DiGraph()
 
 
-def payoff(belief_state: BeliefState, identified: bool) -> float:
-    # three payoff cases, information gain, identification, cumulative information gain ratio
+def payoff(
+    belief_state: BeliefState,
+    identified: bool,
+    *,
+    prior_belief: BeliefState | None = None,
+    initial_belief: BeliefState | None = None,
+    mode: PayoffMode = "identification",
+) -> float:
+    """Return the payoff for reaching this belief state.
 
-    return 0.1
+    Args:
+        belief_state: The posterior belief state after the measurement.
+        identified: Whether the counterfeit is uniquely identified.
+        prior_belief: Belief state before the measurement (required for
+            ``information_gain``).
+        initial_belief: Belief state at the root of the tree (required for
+            ``cumulative_ratio``).
+        mode: Payoff scheme to use.
+
+    Raises:
+        ValueError: If a required belief state argument is missing.
+    """
+    if mode == "identification":
+        return 1.0 if identified else 0.0
+
+    if mode == "information_gain":
+        if prior_belief is None:
+            msg = "prior_belief is required for information_gain payoff"
+            raise ValueError(msg)
+        return entropy(prior_belief) - entropy(belief_state)
+
+    # cumulative_ratio
+    if initial_belief is None:
+        msg = "initial_belief is required for cumulative_ratio payoff"
+        raise ValueError(msg)
+    initial_entropy = entropy(initial_belief)
+    if initial_entropy == 0.0:
+        return 1.0
+    return (initial_entropy - entropy(belief_state)) / initial_entropy
