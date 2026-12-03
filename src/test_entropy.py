@@ -10,15 +10,11 @@ def check(description: str, result: bool) -> None:
     print(f"[{status}] {description}")
 
 
-# --- entropy ---
-
 check("entropy singleton = 0", entropy(frozenset(["A"])) == 0.0)
 check("entropy 2 coins = 1.0", entropy(frozenset(["A", "B"])) == 1.0)
 check("entropy 3 coins = log2(3)", isclose(entropy(frozenset(["A", "B", "C"])), log2(3)))
 check("entropy 4 coins = 2.0", entropy(frozenset(["A", "B", "C", "D"])) == 2.0)
 check("entropy is non-negative", entropy(frozenset(["A", "B", "C"])) >= 0)
-
-# --- information_gain ---
 
 coins = ("A", "B", "C", "D")
 measurements = possible_measurements(coins)
