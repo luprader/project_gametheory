@@ -25,6 +25,8 @@ __all__ = ["build_extensive_form", "payoff"]
 def build_extensive_form(
     counterfeit_type: CounterfeitType,
     coins: Sequence[Coin],
+    *,
+    mode: PayoffMode = "identification",
 ) -> nx.DiGraph:
     """Build the finite measurement tree for a counterfeit scenario.
 
@@ -38,15 +40,17 @@ def build_extensive_form(
         counterfeit_type: The counterfeit coin or set of counterfeit coins.
         coins: All coin labels. Measurements and belief states are derived from
             this list and the selected scenario's counterfeit count.
+        mode: Payoff scheme used to compute the ``payoff`` node attribute.
 
     Returns:
         A directed tree with node attributes ``belief_state``, ``sequence``,
-        ``used_measurements``, ``depth``, ``identified``, and ``converged``.
-        Terminal sibling nodes with the same belief state are combined. Their
-        incoming edges store ``measurement`` and ``outcome`` as parallel lists.
-        Combined leaves also record all histories in ``sequences`` and all
-        used-measurement sets in ``used_measurement_sets``; the singular node
-        attributes retain the first history for compatibility.
+        ``used_measurements``, ``depth``, ``identified``, ``converged``, and
+        ``payoff``. Terminal sibling nodes with the same belief state are
+        combined. Their incoming edges store ``measurement`` and ``outcome`` as
+        parallel lists. Combined leaves also record all histories in
+        ``sequences`` and all used-measurement sets in
+        ``used_measurement_sets``; the singular node attributes retain the
+        first history for compatibility.
 
     Raises:
         ValueError: If the selected type is not among ``coins``.
@@ -82,14 +86,22 @@ def build_extensive_form(
         ),
     )
     tree.graph["root"] = 0
+    root_identified = len(initial_belief) == 1
     tree.add_node(
         0,
         belief_state=initial_belief,
         sequence=(),
         used_measurements=frozenset(),
         depth=0,
-        identified=len(initial_belief) == 1,
+        identified=root_identified,
         converged=False,
+        payoff=payoff(
+            initial_belief,
+            root_identified,
+            prior_belief=initial_belief,
+            initial_belief=initial_belief,
+            mode=mode,
+        ),
     )
 
     pending = [0]
@@ -161,6 +173,13 @@ def build_extensive_form(
                 depth=len(sequence),
                 identified=child_is_identified,
                 converged=child_is_converged,
+                payoff=payoff(
+                    posterior,
+                    child_is_identified,
+                    prior_belief=belief,
+                    initial_belief=initial_belief,
+                    mode=mode,
+                ),
             )
             tree.add_edge(
                 node,
