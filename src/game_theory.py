@@ -19,14 +19,12 @@ from balance_puzzle import (
 
 type PayoffMode = Literal["identification", "information_gain", "cumulative_ratio"]
 
-__all__ = ["build_extensive_form", "payoff"]
+__all__ = ["assign_payoffs", "build_extensive_form", "payoff"]
 
 
 def build_extensive_form(
     counterfeit_type: CounterfeitType,
     coins: Sequence[Coin],
-    *,
-    mode: PayoffMode = "identification",
 ) -> nx.DiGraph:
     """Build the finite measurement tree for a counterfeit scenario.
 
@@ -40,17 +38,16 @@ def build_extensive_form(
         counterfeit_type: The counterfeit coin or set of counterfeit coins.
         coins: All coin labels. Measurements and belief states are derived from
             this list and the selected scenario's counterfeit count.
-        mode: Payoff scheme used to compute the ``payoff`` node attribute.
 
     Returns:
         A directed tree with node attributes ``belief_state``, ``sequence``,
-        ``used_measurements``, ``depth``, ``identified``, ``converged``, and
-        ``payoff``. Terminal sibling nodes with the same belief state are
-        combined. Their incoming edges store ``measurement`` and ``outcome`` as
-        parallel lists. Combined leaves also record all histories in
-        ``sequences`` and all used-measurement sets in
-        ``used_measurement_sets``; the singular node attributes retain the
-        first history for compatibility.
+        ``used_measurements``, ``depth``, ``identified``, and ``converged``.
+        Terminal sibling nodes with the same belief state are combined. Their
+        incoming edges store ``measurement`` and ``outcome`` as parallel lists.
+        Combined leaves also record all histories in ``sequences`` and all
+        used-measurement sets in ``used_measurement_sets``; the singular node
+        attributes retain the first history for compatibility.
+        Call ``assign_payoffs`` to add or update the ``payoff`` attribute.
 
     Raises:
         ValueError: If the selected type is not among ``coins``.
@@ -95,13 +92,6 @@ def build_extensive_form(
         depth=0,
         identified=root_identified,
         converged=False,
-        payoff=payoff(
-            initial_belief,
-            root_identified,
-            prior_belief=initial_belief,
-            initial_belief=initial_belief,
-            mode=mode,
-        ),
     )
 
     pending = [0]
@@ -173,13 +163,6 @@ def build_extensive_form(
                 depth=len(sequence),
                 identified=child_is_identified,
                 converged=child_is_converged,
-                payoff=payoff(
-                    posterior,
-                    child_is_identified,
-                    prior_belief=belief,
-                    initial_belief=initial_belief,
-                    mode=mode,
-                ),
             )
             tree.add_edge(
                 node,
@@ -193,6 +176,29 @@ def build_extensive_form(
                 pending.append(child)
 
     return tree
+
+
+def assign_payoffs(tree: nx.DiGraph, *, mode: PayoffMode = "identification") -> None:
+    """Assign or update the ``payoff`` attribute on every node of the tree in-place.
+
+    Args:
+        tree: A type-specific extensive form produced by ``build_extensive_form``.
+        mode: Payoff scheme to use.
+
+    """
+    root = tree.graph["root"]
+    initial_belief = tree.nodes[root]["belief_state"]
+    for node in tree.nodes:
+        attrs = tree.nodes[node]
+        parents = list(tree.predecessors(node))
+        prior_belief = tree.nodes[parents[0]]["belief_state"] if parents else initial_belief
+        attrs["payoff"] = payoff(
+            attrs["belief_state"],
+            attrs["identified"],
+            prior_belief=prior_belief,
+            initial_belief=initial_belief,
+            mode=mode,
+        )
 
 
 def _posterior_for(
