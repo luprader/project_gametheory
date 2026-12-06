@@ -1,18 +1,27 @@
 """Plotting for the type-specific balance-puzzle tree."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from io import BytesIO
+from math import pi, sqrt
+from typing import Any, cast
 
+import matplotlib.image as mpimg
 import matplotlib.pyplot as plt
 import networkx as nx
+from matplotlib.axes import Axes
+from matplotlib.colors import to_hex
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
-from networkx.drawing.nx_agraph import graphviz_layout
+from networkx.drawing.nx_agraph import to_agraph
 
 from balance_puzzle import (
     BeliefState,
     Measurement,
+    Type,
     possible_belief_states,
 )
+
+type Color = tuple[float, float, float, float]
 
 
 def format_measurement(measurement: Measurement) -> str:
@@ -27,8 +36,45 @@ def format_belief_state(belief_state: BeliefState) -> str:
     return "{" + ", ".join(scenarios) + "}"
 
 
-def plot_tree(tree: nx.DiGraph, coins: Sequence[str]) -> None:
-    """Plot a type-specific tree using graphviz positioning."""
+def type_palette(belief_states: Sequence[BeliefState]) -> dict[Type, Color]:
+    """Assign tab10 colors to the singleton belief states."""
+    cmap = plt.get_cmap("tab10")
+    singles = [state[0] for state in belief_states if len(state) == 1]
+    return {scenario: cmap(index % cmap.N) for index, scenario in enumerate(singles)}
+
+
+def palette_legend_handles(
+    palette: Mapping[Type, Color],
+) -> tuple[list[Patch], list[str]]:
+    """Build solid legend handles and labels from a type palette."""
+    handles = [Patch(facecolor=color, edgecolor="black") for color in palette.values()]
+    labels = [format_belief_state((scenario,)) for scenario in palette]
+    return handles, labels
+
+
+def belief_state_legend_handles(
+    coins: Sequence[str],
+    counterfeit_count: int,
+) -> tuple[list[Patch], list[str]]:
+    """Build legend handles and labels for the singleton belief states."""
+    palette = type_palette(possible_belief_states(coins, counterfeit_count))
+    return palette_legend_handles(palette)
+
+
+def legend_fontsize(ax: Axes) -> float:
+    """Scale legend text with the height of the axes."""
+    height_inches = ax.get_window_extent().height / ax.figure.dpi
+    return 10.0 * height_inches / 7.4
+
+
+def plot_tree(
+    tree: nx.DiGraph,
+    coins: Sequence[str],
+    axis: Axes | None = None,
+    show_annotations: bool = True,
+    node_size: float = 300.0,
+) -> None:
+    """Plot a type-specific tree using twopi positioning."""
     if tree.number_of_nodes() == 0:
         msg = "cannot plot an empty tree"
         raise ValueError(msg)
@@ -37,124 +83,114 @@ def plot_tree(tree: nx.DiGraph, coins: Sequence[str]) -> None:
         coins,
         tree.graph["counterfeit_count"],
     )
-    cmap = plt.get_cmap("viridis")
-    color_steps = (
-        [0.5]
-        if len(belief_states) == 1
-        else [index / (len(belief_states) - 1) for index in range(len(belief_states))]
-    )
-    state_colors = {
-        state: cmap(step)
-        for state, step in zip(belief_states, color_steps, strict=True)
-    }
+    palette = type_palette(belief_states)
+    graph = tree.copy()
+    graph.graph["ranksep"] = "1.0"
+    node_width = 2 * sqrt(node_size / pi) / 72
+    edge_fontsize = 7.0 * sqrt(node_size / 300.0)
+    cellpadding = edge_fontsize / 7.0
 
-    node_beliefs = nx.get_node_attributes(tree, "belief_state")
-    present_states = set(node_beliefs.values())
+    for node, belief_state in nx.get_node_attributes(graph, "belief_state").items():
+        fillcolors = ":".join(to_hex(palette[scenario]) for scenario in belief_state)
+        graph.nodes[node].update(
+            {
+                "label": "",
+                "shape": "circle",
+                "width": node_width,
+                "height": node_width,
+                "style": "wedged" if ":" in fillcolors else "filled",
+                "fillcolor": fillcolors,
+            },
+        )
 
     measurements = tree.graph["measurements"]
     measurement_index = {
         measurement: index for index, measurement in enumerate(measurements, start=1)
     }
     edge_labels = {}
-    for source, target, data in tree.edges(data=True):
+    for source, target, data in graph.edges(data=True):
+        data["label"] = ""
+        if not show_annotations:
+            continue
         edge_measurements = data["measurement"]
         if not isinstance(edge_measurements, list):
             edge_measurements = [edge_measurements]
-        edge_labels[source, target] = ", ".join(
+        indices = [
             f"{measurement_index[measurement]}" for measurement in edge_measurements
+        ]
+        edge_labels[str(source), str(target)] = "<BR/>".join(
+            ", ".join(indices[offset : offset + 3])
+            for offset in range(0, len(indices), 3)
         )
 
-    pos = graphviz_layout(tree, prog="twopi")
-    x_coordinates = [float(x) for x, _ in pos.values()]
-    y_coordinates = [float(y) for _, y in pos.values()]
-    longest_label = max(
-        (len(label) for label in edge_labels.values()),
-        default=1,
-    )
-    padding_points = max(32.0, longest_label * 2.5)
-    x_min, x_max = min(x_coordinates), max(x_coordinates)
-    y_min, y_max = min(y_coordinates), max(y_coordinates)
-    graph_width_inches = (x_max - x_min + 2 * padding_points) / 72
-    graph_height_inches = (y_max - y_min + 2 * padding_points) / 72
-
-    state_legend_labels = [
-        format_belief_state(state) for state in belief_states if state in present_states
-    ]
-    measurement_legend_labels = [
-        f"{index}: {format_measurement(measurement)}"
-        for index, measurement in enumerate(measurements, start=1)
-    ]
-    legend_labels = (*state_legend_labels, *measurement_legend_labels)
-    legend_width_inches = max(
-        2.4,
-        max((len(label) * 0.075 + 0.5 for label in legend_labels), default=2.4),
-    )
-    state_legend_height = max(1.5, len(state_legend_labels) * 0.24 + 0.6)
-    measurement_legend_height = max(
-        1.2,
-        len(measurement_legend_labels) * 0.24 + 0.6,
-    )
-    axes_width_fraction = 0.76
-    figure_size = (
-        max(8.0, graph_width_inches / axes_width_fraction + legend_width_inches),
-        max(
-            6.0,
-            graph_height_inches + 1.0,
-            state_legend_height + measurement_legend_height,
-        ),
-    )
-    fig, ax = plt.subplots(figsize=figure_size)
-
-    nx.draw_networkx_edges(tree, pos, arrows=True, ax=ax)
-    nx.draw_networkx_nodes(
-        tree,
-        pos,
-        node_color=[state_colors[node_beliefs[node]] for node in tree],
-        ax=ax,
-    )
-    nx.draw_networkx_edge_labels(
-        tree,
-        pos,
-        edge_labels=edge_labels,
-        ax=ax,
-        rotate=False,
-    )
-
-    state_legend = ax.legend(
-        handles=[
-            Patch(
-                facecolor=state_colors[state],
-                edgecolor="black",
-                label=format_belief_state(state),
+    agraph = to_agraph(graph)
+    agraph.layout(prog="twopi")
+    node_positions = {
+        str(node): tuple(
+            float(value) for value in cast(Any, node).attr["pos"].split(",")
+        )
+        for node in agraph.nodes()
+    }
+    if show_annotations:
+        for index, (source, target, _) in enumerate(graph.edges(data=True)):
+            rows = edge_labels.get((str(source), str(target)))
+            if rows is None:
+                continue
+            source_position = node_positions[str(source)]
+            target_position = node_positions[str(target)]
+            midpoint_x = (source_position[0] + target_position[0]) / 2
+            midpoint_y = (source_position[1] + target_position[1]) / 2
+            agraph.add_node(
+                f"__edge_label_{index}",
+                shape="plaintext",
+                fontsize=f"{edge_fontsize}",
+                pos=f"{midpoint_x},{midpoint_y}!",
+                label=(
+                    '<<TABLE BORDER="0" CELLBORDER="0" '
+                    f'CELLPADDING="{cellpadding:.2f}" BGCOLOR="#ffffffcc">'
+                    f"<TR><TD>{rows}</TD></TR></TABLE>>"
+                ),
             )
-            for state in belief_states
-            if state in present_states
-        ],
-        title="Belief states",
-        loc="upper right",
-        bbox_to_anchor=(1.02, 1.0),
-    )
-    ax.add_artist(state_legend)
-    measurement_anchor = 1.0 - (state_legend_height + 0.2) / figure_size[1]
-    ax.legend(
-        handles=[
-            Line2D(
-                [0],
-                [0],
-                color="dimgray",
-                linewidth=1.5,
-                label=label,
-            )
-            for label in measurement_legend_labels
-        ],
-        title="Measurements",
-        loc="upper right",
-        bbox_to_anchor=(1.02, measurement_anchor),
-    )
-    ax.set_xlim(x_min - padding_points, x_max + padding_points)
-    ax.set_ylim(y_min - padding_points, y_max + padding_points)
-    ax.set_aspect("equal")
+
+    png = cast(bytes, agraph.draw(format="png"))
+    image = mpimg.imread(BytesIO(png))
+    if axis is None:
+        fig, ax = plt.subplots(figsize=(10, 7))
+        fig.subplots_adjust(right=0.7)
+    else:
+        fig = None
+        ax = axis
+    ax.imshow(image)
     ax.set_axis_off()
-    fig.tight_layout(rect=(0, 0, axes_width_fraction, 1))
-    plt.show()
-    plt.close(fig)
+
+    if show_annotations:
+        fontsize = legend_fontsize(ax)
+        handles, labels = palette_legend_handles(palette)
+        state_legend = ax.legend(
+            handles=handles,
+            labels=labels,
+            title="Belief states",
+            fontsize=fontsize,
+            title_fontsize=fontsize,
+            loc="upper left",
+            bbox_to_anchor=(1.0, 1.0),
+        )
+        ax.add_artist(state_legend)
+        ax.legend(
+            handles=[
+                Line2D([0], [0], color="dimgray", linewidth=1.5) for _ in measurements
+            ],
+            labels=[
+                f"{index}: {format_measurement(measurement)}"
+                for index, measurement in enumerate(measurements, start=1)
+            ],
+            title="Measurements",
+            fontsize=fontsize,
+            title_fontsize=fontsize,
+            loc="lower left",
+            bbox_to_anchor=(1.0, 0.0),
+        )
+
+    if fig is not None:
+        plt.show()
+        plt.close(fig)
