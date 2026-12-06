@@ -16,6 +16,7 @@ import random
 from collections import defaultdict
 from functools import lru_cache
 from itertools import combinations
+import numpy as np
 
 from balance_puzzle import get_outcome, possible_measurements
 from game_theory import payoff  # <- adjust to the file name of your payoff module
@@ -84,6 +85,10 @@ def train(game, episodes=200_000, gamma=1.0, alpha_min=0.005,
         Q[i][key] += alpha * (target - Q[i][key])
 
     for ep in range(episodes):
+        
+        if ep % (episodes/100) == 0:
+            print(f"ep={ep}")
+        
         eps = max(eps_end, eps_start - (eps_start - eps_end) * ep / (0.8 * episodes))
         true_type = random.choice(game.initial)
         state = game.root()
@@ -110,6 +115,7 @@ def train(game, episodes=200_000, gamma=1.0, alpha_min=0.005,
                 break
             pending[p] = [(state, a), r]
             state = nxt
+    
     return Q
 
 
