@@ -5,14 +5,19 @@ from collections.abc import Mapping
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.axes import Axes
+from matplotlib.legend import Legend
+from matplotlib.lines import Line2D
+from matplotlib.transforms import offset_copy
 
-from q_learning_wille import BalanceGame, name
+from plotting_lukas import format_belief_state, format_measurement
+from q_learning_wille import BalanceGame
 
 UNAVAILABLE_COLOR = "#9e9e9e"  # used measurement / never stored
 
 
 def q_matrix(
-    game: BalanceGame, q_table: Mapping
+    game: BalanceGame,
+    q_table: Mapping,
 ) -> tuple[np.ndarray, list[tuple]]:
     """Turn one player's Q-table into a dense (states x measurements) array.
 
@@ -22,7 +27,8 @@ def q_matrix(
     """
     keys = list(q_table)
     states = sorted(
-        {s for s, _ in keys}, key=lambda s: (len(s[1]), -len(s[0]), str(s))
+        {s for s, _ in keys},
+        key=lambda s: (len(s[1]), -len(s[0]), str(s)),
     )
     row_of = {s: i for i, s in enumerate(states)}
     n = len(keys)
@@ -40,12 +46,49 @@ def relative_to_best(matrix: np.ndarray) -> np.ndarray:
     return matrix - np.nanmax(matrix, axis=1, keepdims=True)
 
 
-def state_label(game: BalanceGame, state: tuple) -> str:
-    """Readable row label: depth | remaining belief | measurements already used."""
+def measurement_number(action: int) -> int:
+    """Return the number shown for a measurement: 1-based, as in ``plotting_lukas``."""
+    return action + 1
+
+
+def state_label(state: tuple) -> str:
+    """Row label: depth | remaining belief | numbers of the used measurements."""
     belief, used = state
-    coins = " ".join("".join(t) for t in belief)
-    measured = ", ".join(name(game, a) for a in sorted(used)) or "-"
-    return f"d{len(used)} | {coins} | used: {measured}"
+    measured = ", ".join(str(measurement_number(a)) for a in sorted(used)) or "-"
+    return f"d{len(used)} | {format_belief_state(belief)} | used: {measured}"
+
+
+def measurement_legend(game: BalanceGame, ax: Axes) -> Legend:
+    """Legend below ``ax`` that maps measurement numbers to measurements.
+
+    Same numbering and format as the measurement legend of
+    ``plotting_lukas.plot_tree`` (e.g. "3: {A} vs {D}").
+    """
+    labels = [
+        f"{measurement_number(a)}: {format_measurement(m)}"
+        for a, m in enumerate(game.measurements)
+    ]
+    handles = [Line2D([], [], linestyle="none") for _ in labels]
+    ncol = min(len(labels), max(3, -(-len(labels) // 12)))
+    # Fixed offset in points, so the gap below the axis labels does not grow
+    # with the figure height.
+    fig = ax.get_figure(root=True)
+    below = offset_copy(ax.transAxes, fig=fig, y=-40, units="points")
+    return ax.legend(
+        handles,
+        labels,
+        title="Measurements",
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.0),
+        bbox_transform=below,
+        ncol=ncol,
+        fontsize=8,
+        title_fontsize=9,
+        handlelength=0,
+        handletextpad=0,
+        columnspacing=1.5,
+        frameon=False,
+    )
 
 
 def plot_q_heatmap(
@@ -57,6 +100,7 @@ def plot_q_heatmap(
     hide_flat: bool = True,
     max_rows: int = 2000,
     label_rows: bool | None = None,
+    legend: bool = True,
     ax: Axes | None = None,
 ) -> Axes:
     """Heatmap of one player's Q-table: rows = states, columns = measurements.
@@ -72,10 +116,13 @@ def plot_q_heatmap(
             anything); they carry no information about the decision.
         max_rows: Show at most this many rows (every k-th state); a screen
             cannot show more rows than it has pixels anyway.
-        label_rows: Label every row with depth, belief and used measurements.
-            Default (None): only when at most 80 rows are shown, otherwise
-            the rows are labelled per depth block.
+        label_rows: Label every row with depth, belief and used measurements
+            (by number). Default (None): only when at most 80 rows are shown,
+            otherwise the rows are labelled per depth block.
+        legend: Add a legend below the plot that maps measurement numbers to
+            measurements. Columns and row labels use these numbers.
         ax: Axes to draw on; a new figure is created if omitted.
+
     """
     matrix, states = q_matrix(game, q_tables[player])
     depth = np.fromiter((len(s[1]) for s in states), dtype=np.int64)
@@ -113,17 +160,23 @@ def plot_q_heatmap(
     for s in starts[1:]:
         ax.axhline(s - 0.5, color="white", linewidth=1.5)
     if label_rows:
-        labels = [state_label(game, states[i]) for i in row_state]
+        labels = [state_label(states[i]) for i in row_state]
         ax.set_yticks(range(len(labels)), labels, fontsize=7, family="monospace")
     else:
         ticks = (starts + ends - 1) / 2
         ax.set_yticks(ticks, [f"depth {d}" for d in depth[starts]])
     ax.tick_params(axis="y", length=0)
 
-    names = [name(game, a) for a in range(len(game.measurements))]
-    ax.set_xticks(range(len(names)), names, rotation=90,
-                  fontsize=6 if len(names) > 30 else 8)
+    n_measurements = len(game.measurements)
+    ax.set_xticks(
+        range(n_measurements),
+        [str(measurement_number(a)) for a in range(n_measurements)],
+        rotation=90 if n_measurements > 30 else 0,
+        fontsize=6 if n_measurements > 30 else 8,
+    )
     ax.set_xlabel("measurement")
+    if legend:
+        measurement_legend(game, ax)
 
     label = "Q − max Q in state" if relative else "Q-value"
     ax.figure.colorbar(image, ax=ax, label=label, shrink=0.8)
@@ -135,7 +188,10 @@ def plot_q_heatmap(
 
 
 def plot_q_summary(
-    game: BalanceGame, q_tables: list[Mapping], player: int, ax: Axes | None = None
+    game: BalanceGame,
+    q_tables: list[Mapping],
+    player: int,
+    ax: Axes | None = None,
 ) -> Axes:
     """Compact view: mean (Q − best Q) per depth and pan size.
 
@@ -163,16 +219,29 @@ def plot_q_summary(
         _, ax = plt.subplots(figsize=(4 + n_size, 1 + 0.5 * n_depth))
     cmap = plt.get_cmap("Blues").copy()
     cmap.set_bad(UNAVAILABLE_COLOR)
-    image = ax.imshow(np.ma.masked_invalid(mean), aspect="auto", cmap=cmap,
-                      vmin=np.nanmin(mean), vmax=0.0)
+    image = ax.imshow(
+        np.ma.masked_invalid(mean),
+        aspect="auto",
+        cmap=cmap,
+        vmin=np.nanmin(mean),
+        vmax=0.0,
+    )
     for (d, k), value in np.ndenumerate(mean):
         if not np.isnan(value):
             dark = value > 0.5 * np.nanmin(mean)
-            ax.text(k, d, f"{value:.2f}\n(n={int(count[d, k])})", ha="center",
-                    va="center", fontsize=7, color="black" if not dark else "white")
+            ax.text(
+                k,
+                d,
+                f"{value:.2f}\n(n={int(count[d, k])})",
+                ha="center",
+                va="center",
+                fontsize=7,
+                color="black" if not dark else "white",
+            )
     ax.set_xticks(range(n_size), [f"{k} v {k}" for k in range(1, n_size + 1)])
     ax.set_yticks(range(n_depth), [f"depth {d}" for d in range(n_depth)])
     ax.figure.colorbar(image, ax=ax, label="mean (Q − max Q in state)")
-    ax.set_title(f"P{player + 1}: how far each pan size is from the best move",
-                 loc="left")
+    ax.set_title(
+        f"P{player + 1}: how far each pan size is from the best move", loc="left",
+    )
     return ax

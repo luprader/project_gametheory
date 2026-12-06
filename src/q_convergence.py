@@ -198,7 +198,7 @@ def plot_convergence(
     result: ConvergenceResult,
     axes: Sequence[Axes] | None = None,
 ) -> Sequence[Axes]:
-    """One panel per player: greedy, played and random-baseline rates."""
+    """One panel per player: greedy and played optimal-move rates."""
     if axes is None:
         _, axes = plt.subplots(1, 2, figsize=(13, 4.5), sharey=True)
     for p, ax in enumerate(axes):
@@ -216,14 +216,6 @@ def plot_convergence(
             color=PLAYED_COLOR,
             lw=2,
             label="played move optimal",
-        )
-        ax.plot(
-            x,
-            result.random_rate[:, p],
-            color=RANDOM_COLOR,
-            lw=1.5,
-            ls="--",
-            label="random-move baseline",
         )
         ax.axvline(result.eps_floor_episode, color=RANDOM_COLOR, lw=1, ls=":")
         ax.text(
