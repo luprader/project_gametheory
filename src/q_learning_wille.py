@@ -68,12 +68,18 @@ def _argmax(values, actions):
 
 
 def train(game, episodes=200_000, gamma=1.0, alpha_min=0.005,
-          eps_start=1.0, eps_end=0.05, seed=0):
+          eps_start=1.0, eps_end=0.05, seed=0, on_move=None):
     """Independent tabular Q-learning, one table per player.
 
     gamma is per ply: a player's bootstrap spans two plies (own move, then
     opponent's reply), so it is discounted by gamma**2. gamma=0 gives
     myopic players, gamma=1 gives undiscounted cumulative payoff.
+
+    on_move: optional callback, called once per move as
+    on_move(ep, player, state, action, explored, Q) before the move is played
+    (explored = the action was the random epsilon choice). It must not change
+    Q or use the `random` module, or training results will change. Used by
+    q_convergence.py to measure how often optimal moves are played.
     """
     random.seed(seed)
     Q = [defaultdict(float), defaultdict(float)]
@@ -86,8 +92,8 @@ def train(game, episodes=200_000, gamma=1.0, alpha_min=0.005,
 
     for ep in range(episodes):
         
-        if ep % (episodes/100) == 0:
-            print(f"ep={ep}")
+        # if ep % (episodes/10000) == 0:
+        #     print(f"ep={ep}")
         
         eps = max(eps_end, eps_start - (eps_start - eps_end) * ep / (0.8 * episodes))
         true_type = random.choice(game.initial)
@@ -102,10 +108,13 @@ def train(game, episodes=200_000, gamma=1.0, alpha_min=0.005,
                 update(p, key, r + gamma**2 * max(Q[p][(state, b)] for b in acts))
                 pending[p] = None
 
-            if random.random() < eps:
+            explored = random.random() < eps
+            if explored:
                 a = random.choice(acts)
             else:
                 a = _argmax(lambda b: Q[p][(state, b)], acts)
+            if on_move is not None:
+                on_move(ep, p, state, a, explored, Q)
 
             nxt, r, done = game.step(state, a, true_type)
             if done:
