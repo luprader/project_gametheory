@@ -1,0 +1,178 @@
+"""Heatmap plots of the Q-tables returned by ``q_learning_wille.train``."""
+
+from collections.abc import Mapping
+
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.axes import Axes
+
+from q_learning_wille import BalanceGame, name
+
+UNAVAILABLE_COLOR = "#9e9e9e"  # used measurement / never stored
+
+
+def q_matrix(
+    game: BalanceGame, q_table: Mapping
+) -> tuple[np.ndarray, list[tuple]]:
+    """Turn one player's Q-table into a dense (states x measurements) array.
+
+    Rows are sorted by depth (number of used measurements), then by belief size
+    (largest first). Cells with no entry (measurement already used) are NaN, so
+    they stay distinguishable from a real Q-value of 0.
+    """
+    keys = list(q_table)
+    states = sorted(
+        {s for s, _ in keys}, key=lambda s: (len(s[1]), -len(s[0]), str(s))
+    )
+    row_of = {s: i for i, s in enumerate(states)}
+    n = len(keys)
+    rows = np.fromiter((row_of[s] for s, _ in keys), dtype=np.int64, count=n)
+    cols = np.fromiter((a for _, a in keys), dtype=np.int64, count=n)
+    vals = np.fromiter((q_table[k] for k in keys), dtype=np.float32, count=n)
+
+    matrix = np.full((len(states), len(game.measurements)), np.nan, np.float32)
+    matrix[rows, cols] = vals  # one vectorised scatter instead of a Python loop
+    return matrix, states
+
+
+def relative_to_best(matrix: np.ndarray) -> np.ndarray:
+    """Subtract each row's maximum: 0 = greedy action, negative = worse."""
+    return matrix - np.nanmax(matrix, axis=1, keepdims=True)
+
+
+def state_label(game: BalanceGame, state: tuple) -> str:
+    """Readable row label: depth | remaining belief | measurements already used."""
+    belief, used = state
+    coins = " ".join("".join(t) for t in belief)
+    measured = ", ".join(name(game, a) for a in sorted(used)) or "-"
+    return f"d{len(used)} | {coins} | used: {measured}"
+
+
+def plot_q_heatmap(
+    game: BalanceGame,
+    q_tables: list[Mapping],
+    player: int,
+    *,
+    relative: bool = False,
+    hide_flat: bool = True,
+    max_rows: int = 2000,
+    label_rows: bool | None = None,
+    ax: Axes | None = None,
+) -> Axes:
+    """Heatmap of one player's Q-table: rows = states, columns = measurements.
+
+    Args:
+        game: The game the tables were trained on.
+        q_tables: ``Q`` as returned by ``train`` (one table per player).
+        player: 0 for P1, 1 for P2.
+        relative: Plot Q minus the row maximum, so every row is on the same
+            scale and the greedy action is always the darkest cell.
+        hide_flat: Drop states where every legal measurement has the same
+            Q-value (typically states visited too rarely to have learned
+            anything); they carry no information about the decision.
+        max_rows: Show at most this many rows (every k-th state); a screen
+            cannot show more rows than it has pixels anyway.
+        label_rows: Label every row with depth, belief and used measurements.
+            Default (None): only when at most 80 rows are shown, otherwise
+            the rows are labelled per depth block.
+        ax: Axes to draw on; a new figure is created if omitted.
+    """
+    matrix, states = q_matrix(game, q_tables[player])
+    depth = np.fromiter((len(s[1]) for s in states), dtype=np.int64)
+    row_state = np.arange(len(states))  # which state each row shows
+    n_states = len(states)
+    if hide_flat:
+        keep = np.nanmax(matrix, axis=1) > np.nanmin(matrix, axis=1)
+        matrix, depth, row_state = matrix[keep], depth[keep], row_state[keep]
+    if relative:
+        matrix = relative_to_best(matrix)
+
+    step = max(1, -(-len(matrix) // max_rows))  # ceil division
+    shown, depth, row_state = matrix[::step], depth[::step], row_state[::step]
+    if label_rows is None:
+        label_rows = len(shown) <= 80
+
+    if ax is None:
+        height = max(7.0, 0.2 * len(shown) + 2) if label_rows else 7.0
+        _, ax = plt.subplots(figsize=(12, height))
+    cmap = plt.get_cmap("Blues").copy()
+    cmap.set_bad(UNAVAILABLE_COLOR)
+    vmin, vmax = (np.nanmin(shown), 0.0) if relative else (None, None)
+    image = ax.imshow(
+        np.ma.masked_invalid(shown),
+        aspect="auto",
+        interpolation="nearest",
+        cmap=cmap,
+        vmin=vmin,
+        vmax=vmax,
+    )
+
+    # Separate the depth blocks; label each row, or each block if rows are many.
+    starts = np.flatnonzero(np.r_[True, depth[1:] != depth[:-1]])
+    ends = np.r_[starts[1:], len(depth)]
+    for s in starts[1:]:
+        ax.axhline(s - 0.5, color="white", linewidth=1.5)
+    if label_rows:
+        labels = [state_label(game, states[i]) for i in row_state]
+        ax.set_yticks(range(len(labels)), labels, fontsize=7, family="monospace")
+    else:
+        ticks = (starts + ends - 1) / 2
+        ax.set_yticks(ticks, [f"depth {d}" for d in depth[starts]])
+    ax.tick_params(axis="y", length=0)
+
+    names = [name(game, a) for a in range(len(game.measurements))]
+    ax.set_xticks(range(len(names)), names, rotation=90,
+                  fontsize=6 if len(names) > 30 else 8)
+    ax.set_xlabel("measurement")
+
+    label = "Q − max Q in state" if relative else "Q-value"
+    ax.figure.colorbar(image, ax=ax, label=label, shrink=0.8)
+    title = f"P{player + 1} Q-table: {len(matrix)} of {n_states} states"
+    title += " (flat rows hidden)" if hide_flat else ""
+    title += f", 1 in {step} shown" if step > 1 else ""
+    ax.set_title(title + "\ngrey = measurement already used", loc="left")
+    return ax
+
+
+def plot_q_summary(
+    game: BalanceGame, q_tables: list[Mapping], player: int, ax: Axes | None = None
+) -> Axes:
+    """Compact view: mean (Q − best Q) per depth and pan size.
+
+    Measurements of the same pan size (1 v 1, 2 v 2, ...) are grouped, so the
+    plot stays small however many coins there are. 0 means "on average as good
+    as the greedy choice"; more negative means worse.
+    """
+    matrix, states = q_matrix(game, q_tables[player])
+    rel = relative_to_best(matrix)
+    depth = np.fromiter((len(s[1]) for s in states), dtype=np.int64)
+    size = np.array([len(left) for left, _ in game.measurements])
+
+    n_depth, n_size = depth.max() + 1, size.max()
+    rows = np.broadcast_to(depth[:, None], rel.shape)
+    cols = np.broadcast_to(size[None, :] - 1, rel.shape)
+    valid = ~np.isnan(rel)
+    total = np.zeros((n_depth, n_size))
+    count = np.zeros((n_depth, n_size))
+    np.add.at(total, (rows[valid], cols[valid]), rel[valid])
+    np.add.at(count, (rows[valid], cols[valid]), 1)
+    with np.errstate(invalid="ignore"):
+        mean = total / count  # NaN where no state of that depth/size exists
+
+    if ax is None:
+        _, ax = plt.subplots(figsize=(4 + n_size, 1 + 0.5 * n_depth))
+    cmap = plt.get_cmap("Blues").copy()
+    cmap.set_bad(UNAVAILABLE_COLOR)
+    image = ax.imshow(np.ma.masked_invalid(mean), aspect="auto", cmap=cmap,
+                      vmin=np.nanmin(mean), vmax=0.0)
+    for (d, k), value in np.ndenumerate(mean):
+        if not np.isnan(value):
+            dark = value > 0.5 * np.nanmin(mean)
+            ax.text(k, d, f"{value:.2f}\n(n={int(count[d, k])})", ha="center",
+                    va="center", fontsize=7, color="black" if not dark else "white")
+    ax.set_xticks(range(n_size), [f"{k} v {k}" for k in range(1, n_size + 1)])
+    ax.set_yticks(range(n_depth), [f"depth {d}" for d in range(n_depth)])
+    ax.figure.colorbar(image, ax=ax, label="mean (Q − max Q in state)")
+    ax.set_title(f"P{player + 1}: how far each pan size is from the best move",
+                 loc="left")
+    return ax
