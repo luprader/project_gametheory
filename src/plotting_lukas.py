@@ -72,7 +72,9 @@ def plot_tree(
     coins: Sequence[str],
     axis: Axes | None = None,
     show_annotations: bool = True,
-    node_size: float = 300.0,
+    node_size: float = 200.0,
+    dpi: int = 300,
+    layout_engine: str = "twopi",
 ) -> None:
     """Plot a type-specific tree using twopi positioning."""
     if tree.number_of_nodes() == 0:
@@ -124,7 +126,8 @@ def plot_tree(
         )
 
     agraph = to_agraph(graph)
-    agraph.layout(prog="twopi")
+    agraph.layout(prog=layout_engine)
+    agraph.graph_attr["dpi"] = str(dpi)
     node_positions = {
         str(node): tuple(
             float(value) for value in cast(Any, node).attr["pos"].split(",")
@@ -152,7 +155,7 @@ def plot_tree(
                 ),
             )
 
-    png = cast(bytes, agraph.draw(format="png"))
+    png = cast(bytes, agraph.draw(format="png", prog="nop"))
     image = mpimg.imread(BytesIO(png))
     if axis is None:
         fig, ax = plt.subplots(figsize=(10, 7))

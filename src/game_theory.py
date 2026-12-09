@@ -23,36 +23,115 @@ __all__ = ["assign_payoffs", "build_extensive_form", "payoff"]
 
 
 def build_extensive_form(
-    counterfeit_type: CounterfeitType,
+    counterfeit_type: CounterfeitType | int,
     coins: Sequence[Coin],
+    *,
+    mode: PayoffMode = "identification",
 ) -> nx.DiGraph:
-    """Build the finite measurement tree for a counterfeit scenario.
+    """Build a measurement tree or full game graph for the balance puzzle.
 
-    A string denotes a single counterfeit coin; an iterable of labels denotes
-    a scenario with multiple counterfeit coins. Each node records scenarios still
-    consistent with observations. Measurements are unique along each path, and
-    branches stop when the scenario is identified or no unused measurement can
-    shrink the belief state.
+    If ``counterfeit_type`` is an integer, builds the full Bayesian game graph
+    (information states: belief + used measurements) for that many counterfeits.
+    If ``counterfeit_type`` is a string or iterable of coin labels, builds the
+    type-specific extensive form for that scenario.
 
     Args:
-        counterfeit_type: The counterfeit coin or set of counterfeit coins.
-        coins: All coin labels. Measurements and belief states are derived from
-            this list and the selected scenario's counterfeit count.
+        counterfeit_type: Number of counterfeit coins (int) or the counterfeit
+            coin(s) as a string/iterable.
+        coins: All coin labels.
+        mode: Payoff scheme for full game graph (ignored for type-specific trees).
 
     Returns:
-        A directed tree with node attributes ``belief_state``, ``sequence``,
-        ``used_measurements``, ``depth``, ``identified``, and ``converged``.
-        Terminal sibling nodes with the same belief state are combined. Their
-        incoming edges store ``measurement`` and ``outcome`` as parallel lists.
-        Combined leaves also record all histories in ``sequences`` and all
-        used-measurement sets in ``used_measurement_sets``; the singular node
-        attributes retain the first history for compatibility.
-        Call ``assign_payoffs`` to add or update the ``payoff`` attribute.
-
-    Raises:
-        ValueError: If the selected type is not among ``coins``.
+        A directed acyclic graph. Node attributes include ``belief_state``,
+        ``used_measurements``, ``depth``, ``identified``, ``converged``,
+        and ``payoff`` (0 for root). Edge attributes include ``measurement``,
+        ``outcome``, ``probability``, and ``reward``.
+        For type-specific trees, terminal siblings are merged and edges store
+        ``measurement``/``outcome`` as lists; ``sequences`` and
+        ``used_measurement_sets`` node attributes record all histories.
 
     """
+    labels = tuple(sorted(coins))
+    available = possible_measurements(labels)
+
+    # Full game graph (int = counterfeit count)
+    if isinstance(counterfeit_type, int):
+        counterfeit_count = counterfeit_type
+        if not 1 <= counterfeit_count <= len(labels):
+            raise ValueError("counterfeit_count must be between 1 and number of coins")
+
+        belief_states = possible_belief_states(labels, counterfeit_count)
+        initial_belief = max(belief_states, key=len)
+
+        tree = nx.DiGraph(model="balance-puzzle Bayesian game graph")
+        tree.graph.update(
+            counterfeit_type=None,
+            counterfeit_count=counterfeit_count,
+            measurements=available,
+            belief_states=tuple(sorted(belief_states, key=lambda s: (len(s), s))),
+            mode=mode,
+            root=0,
+        )
+        tree.add_node(
+            0,
+            belief_state=initial_belief,
+            used_measurements=frozenset(),
+            depth=0,
+            identified=len(initial_belief) == 1,
+            converged=False,
+            payoff=0.0,
+        )
+
+        pending = [0]
+        while pending:
+            node = pending.pop()
+            belief = tree.nodes[node]["belief_state"]
+            used = tree.nodes[node]["used_measurements"]
+            if len(belief) == 1:
+                continue
+
+            for measurement in available:
+                if measurement in used:
+                    continue
+                groups: dict[int, list[Type]] = {}
+                for scenario in belief:
+                    groups.setdefault(get_outcome(measurement, scenario), []).append(
+                        scenario,
+                    )
+                if len(groups) <= 1:
+                    continue
+                for outcome, scenarios in groups.items():
+                    posterior = tuple(sorted(scenarios, key=lambda s: tuple(sorted(s))))
+                    child_used = used | {measurement}
+                    child = tree.number_of_nodes()
+                    reward = payoff(
+                        posterior,
+                        len(posterior) == 1,
+                        prior_belief=belief,
+                        initial_belief=initial_belief,
+                        mode=mode,
+                    )
+                    tree.add_node(
+                        child,
+                        belief_state=posterior,
+                        used_measurements=child_used,
+                        depth=len(child_used),
+                        identified=len(posterior) == 1,
+                        converged=False,
+                        payoff=reward,
+                    )
+                    tree.add_edge(
+                        node,
+                        child,
+                        measurement=measurement,
+                        outcome=outcome,
+                        probability=len(posterior) / len(belief),
+                        reward=reward,
+                    )
+                    pending.append(child)
+        return tree
+
+    # Type-specific tree (original behavior)
     counterfeit_coins: Type = (
         (counterfeit_type,)
         if isinstance(counterfeit_type, str)
@@ -62,7 +141,6 @@ def build_extensive_form(
         msg = "a counterfeit type must contain at least one coin"
         raise ValueError(msg)
 
-    available = possible_measurements(coins)
     belief_states = possible_belief_states(coins, len(counterfeit_coins))
     initial_belief = max(belief_states, key=len)
     if counterfeit_coins not in initial_belief:
@@ -191,7 +269,9 @@ def assign_payoffs(tree: nx.DiGraph, *, mode: PayoffMode = "identification") -> 
     for node in tree.nodes:
         attrs = tree.nodes[node]
         parents = list(tree.predecessors(node))
-        prior_belief = tree.nodes[parents[0]]["belief_state"] if parents else initial_belief
+        prior_belief = (
+            tree.nodes[parents[0]]["belief_state"] if parents else initial_belief
+        )
         attrs["payoff"] = payoff(
             attrs["belief_state"],
             attrs["identified"],
@@ -219,25 +299,6 @@ def _posterior_for(
     )
 
 
-def extensive_to_normal_form(tree: nx.DiGraph) -> nx.DiGraph:
-    """Convert a type-specific extensive form to a normal form.
-
-    Each node in the normal form corresponds to a leaf in the extensive form.
-    The normal-form graph has a single root node with edges to each leaf,
-    labeled by the sequence of measurements and outcomes along the path to
-    that leaf. Each leaf node has attributes ``belief_state``, ``sequence``,
-    ``used_measurements``, ``depth``, ``identified``, and ``converged``.
-
-    Returns:
-        A type-specific normal form.
-
-    Args:
-        tree: A type-specific extensive form.
-
-    """
-    return nx.DiGraph()
-
-
 def payoff(
     belief_state: BeliefState,
     identified: bool,
@@ -259,6 +320,7 @@ def payoff(
 
     Raises:
         ValueError: If a required belief state argument is missing.
+
     """
     if mode == "identification":
         return 1.0 if identified else 0.0
