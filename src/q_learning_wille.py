@@ -26,6 +26,7 @@ class BalanceGame:
     def __init__(self, coins=("A", "B", "C", "D"), counterfeit_count=1,
                  mode="identification"):
         self.coins = tuple(sorted(coins))
+        self.counterfeit_count = counterfeit_count
         self.measurements = possible_measurements(self.coins)
         self.initial = tuple(combinations(self.coins, counterfeit_count))
         self.mode = mode
@@ -67,7 +68,7 @@ def _argmax(values, actions):
     return random.choice([a for a in actions if values(a) == best])
 
 
-def train(game, episodes=200_000, gamma=1.0, alpha_min=0.005,
+def train(game, episodes=100_000, gamma=1.0, alpha_min=0.02,
           eps_start=1.0, eps_end=0.05, seed=0, on_move=None):
     """Independent tabular Q-learning, one table per player.
 
@@ -179,11 +180,20 @@ def name(game, a):
     left, right = game.measurements[a]
     return "".join(left) + " v " + "".join(right)
 
-def export_q_tables(game, Q, prefix="q_table"):
+def export_q_tables(game, Q, prefix="q_table", meta=None):
     """Write one CSV per player: rows = information states (belief, used),
     columns = measurements. Only states where that player is the mover are
     listed. Blank cell = measurement already used (illegal) in that state."""
     names = [name(game, a) for a in range(len(game.measurements))]
+    meta = meta or {}
+    mode_text = {
+        "identification": "identification (payoff 1 for making the measurement that identifies "
+                          "the counterfeit(s), 0 otherwise)",
+        "information_gain": "information_gain (payoff = realised information gain in bits of "
+                            "each own measurement)",
+        "cumulative_ratio": "cumulative_ratio (cumulative fraction of the initial entropy "
+                            "resolved)",
+    }.get(game.mode, game.mode)
     paths = []
     for p in (0, 1):
         states = sorted({s for (s, _) in Q[p]},
@@ -191,6 +201,12 @@ def export_q_tables(game, Q, prefix="q_table"):
         path = f"{prefix}_player{p + 1}.csv"
         with open(path, "w", newline="") as f:
             w = csv.writer(f)
+            parity = "an even" if p == 0 else "an odd"
+            header = [
+                f"P {p + 1}, Coins: {len(game.coins)} ({', '.join(game.coins)}), Counterfeits: {game.counterfeit_count}, Game type: {game.mode}",
+            ]
+            for line in header:
+                f.write(f"# {line}\n")
             w.writerow(["belief", "used_measurements", *names, "best_action"])
             for s in states:
                 belief, used = s
@@ -212,8 +228,10 @@ if __name__ == "__main__":
     import sys
     mode = sys.argv[1] if len(sys.argv) > 1 else "identification"
     gamma = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
-    game = BalanceGame(mode=mode)
-    Q = train(game, gamma=gamma)
+    k = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    episodes = int(sys.argv[4]) if len(sys.argv) > 4 else 100_000
+    game = BalanceGame(counterfeit_count=k, mode=mode)
+    Q = train(game, episodes=episodes, gamma=gamma)
     exact = solve_exact(game, gamma)
 
     root = game.root()
@@ -225,4 +243,6 @@ if __name__ == "__main__":
     for a in game.actions(root):
         print(f"  {name(game, a):12s} Q={Q[0][(root, a)]:.3f}")
     print("greedy self-play (avg payoff P1, P2; avg length):", evaluate(game, Q))
-    print("wrote:", export_q_tables(game, Q, prefix=f"q_table_{mode}_gamma{gamma:g}"))
+    print("wrote:", export_q_tables(
+        game, Q, prefix=f"q_table_{mode}_k{k}_gamma{gamma:g}",
+        meta={"Training": f"{episodes} episodes, gamma={gamma:g} (per ply)"}))
