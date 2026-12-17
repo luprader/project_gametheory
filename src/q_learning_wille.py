@@ -13,7 +13,6 @@ Game model (matches build_extensive_form):
 
 import csv
 import random
-import time
 from collections import defaultdict
 from functools import lru_cache
 from itertools import combinations
@@ -64,23 +63,13 @@ class BalanceGame:
         return nxt, self.reward(belief, posterior), self.is_terminal(nxt)
 
 
-def _fmt_seconds(s):
-    """Format a duration in seconds as e.g. '45s', '12m05s' or '3h07m'."""
-    s = int(s)
-    if s < 60:
-        return f"{s}s"
-    if s < 3600:
-        return f"{s // 60}m{s % 60:02d}s"
-    return f"{s // 3600}h{s % 3600 // 60:02d}m"
-
-
 def _argmax(values, actions):
     best = max(values(a) for a in actions)
     return random.choice([a for a in actions if values(a) == best])
 
 
-def train(game, episodes=200_000, gamma=1.0, alpha_min=0.005,
-          eps_start=1.0, eps_end=0.05, seed=0, on_move=None, progress=False):
+def train(game, episodes=100_000, gamma=1.0, alpha_min=0.02,
+          eps_start=1.0, eps_end=0.05, seed=0, on_move=None):
     """Independent tabular Q-learning, one table per player.
 
     gamma is per ply: a player's bootstrap spans two plies (own move, then
@@ -92,10 +81,6 @@ def train(game, episodes=200_000, gamma=1.0, alpha_min=0.005,
     (explored = the action was the random epsilon choice). It must not change
     Q or use the `random` module, or training results will change. Used by
     q_convergence.py to measure how often optimal moves are played.
-
-    progress: print elapsed time and estimated time left every 5 % of the
-    episodes (the estimate assumes the remaining episodes run at the average
-    speed so far).
     """
     random.seed(seed)
     Q = [defaultdict(float), defaultdict(float)]
@@ -106,16 +91,12 @@ def train(game, episodes=200_000, gamma=1.0, alpha_min=0.005,
         alpha = max(alpha_min, 1.0 / N[i][key])
         Q[i][key] += alpha * (target - Q[i][key])
 
-    t0 = time.perf_counter()
-    report_every = max(1, episodes // 20)
     for ep in range(episodes):
+
+        # if ep % (episodes/10000) == 0:
+        #     print(f"ep={ep}")
+
         eps = max(eps_end, eps_start - (eps_start - eps_end) * ep / (0.8 * episodes))
-        if progress and ep and ep % report_every == 0:
-            elapsed = time.perf_counter() - t0
-            left = elapsed / ep * (episodes - ep)
-            print(f"train: episode {ep}/{episodes} ({ep / episodes:.0%}), "
-                  f"eps={eps:.3f}, elapsed {_fmt_seconds(elapsed)}, "
-                  f"~{_fmt_seconds(left)} left", flush=True)
         true_type = random.choice(game.initial)
         state = game.root()
         pending = [None, None]  # per player: [(state, action), reward from own move]
@@ -145,37 +126,22 @@ def train(game, episodes=200_000, gamma=1.0, alpha_min=0.005,
             pending[p] = [(state, a), r]
             state = nxt
 
-    if progress:
-        print(f"train: done, {episodes} episodes in "
-              f"{_fmt_seconds(time.perf_counter() - t0)}", flush=True)
     return Q
 
 
-def solve_exact(game, gamma=1.0, progress=False):
+def solve_exact(game, gamma=1.0):
     """Backward induction. Returns value(state) -> (vector of expected payoffs
     per player, list of optimal actions for the mover). Ties: lowest index
-    is used for the continuation, all optimal actions are reported.
-
-    The solve is lazy: it runs on the first call of value(), and later calls
-    reuse the memo. progress: at most every 10 s print the number of states
-    solved so far, and when solving the root, print after each first move.
-    The time-left estimate at the root assumes every remaining first move
-    takes as long as the average so far; it is rough, and usually too high,
-    as later first moves reuse states that earlier ones already solved.
-    """
+    is used for the continuation, all optimal actions are reported."""
     memo = {}
-    t0 = time.perf_counter()
-    last_report = t0
 
     def value(state):
-        nonlocal last_report
         if state in memo:
             return memo[state]
         belief, used = state
         m = len(used) % 2
         best_vec, best_acts = None, []
-        actions = game.actions(state)
-        for i, a in enumerate(actions, 1):
+        for a in game.actions(state):
             vec = [0.0, 0.0]
             for post in game.groups(belief, a).values():
                 pr = len(post) / len(belief)
@@ -187,20 +153,7 @@ def solve_exact(game, gamma=1.0, progress=False):
                 best_vec, best_acts = vec, [a]
             elif abs(vec[m] - best_vec[m]) <= 1e-12:
                 best_acts.append(a)
-            if progress and not used:  # root: one line per first move
-                elapsed = time.perf_counter() - t0
-                left = elapsed / i * (len(actions) - i)
-                print(f"solve_exact: first move {i}/{len(actions)} done, "
-                      f"{len(memo)} states, elapsed {_fmt_seconds(elapsed)}, "
-                      f"~{_fmt_seconds(left)} left (rough)", flush=True)
         memo[state] = (best_vec, best_acts)
-        if progress and len(memo) % 1000 == 0:
-            now = time.perf_counter()
-            if now - last_report >= 10:
-                last_report = now
-                print(f"solve_exact: {len(memo)} states solved, "
-                      f"{len(memo) / (now - t0):.0f} states/s, "
-                      f"elapsed {_fmt_seconds(now - t0)}", flush=True)
         return memo[state]
 
     return value
