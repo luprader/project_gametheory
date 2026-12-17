@@ -144,6 +144,7 @@ def train_with_convergence(
     gamma: float = 1.0,
     interval: int = 1000,
     exact: Exact | None = None,
+    progress: bool = True,
     **train_kwargs: float,
 ) -> tuple[Sequence[Mapping], ConvergenceResult]:
     """Run ``train`` and measure the optimal-move percentage per interval.
@@ -155,15 +156,23 @@ def train_with_convergence(
     The exact solution is computed with the same gamma unless ``exact`` is
     given. For large games the first call explores every reachable state,
     which can take long; reuse ``exact`` across runs where possible.
+    The exact solve runs first, as its own step, then training; with
+    ``progress`` both print elapsed time and an estimate of the time left.
     """
     if exact is None:
-        exact = solve_exact(game, gamma)
+        exact = solve_exact(game, gamma, progress=progress)
+    if progress:
+        print("solving exact game (backward induction) ...", flush=True)
+    exact(game.root())  # solve now rather than inside the first training move
+    if progress:
+        print("exact game solved; training ...", flush=True)
     tracker = ConvergenceTracker(game, exact, episodes, interval)
     q_tables = train(
         game,
         episodes=episodes,
         gamma=gamma,
         on_move=tracker,
+        progress=progress,
         **train_kwargs,
     )
     return q_tables, tracker.result()

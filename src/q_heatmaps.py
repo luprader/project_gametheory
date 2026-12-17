@@ -91,6 +91,56 @@ def measurement_legend(game: BalanceGame, ax: Axes) -> Legend:
     )
 
 
+def depth_ticks(
+    depth: np.ndarray,
+    starts: np.ndarray,
+    ends: np.ndarray,
+    min_gap: float,
+) -> tuple[list[float], list[str]]:
+    """Y-tick positions and labels for the depth blocks, without overlap.
+
+    Args:
+        depth: Depth of every shown row (rows sorted by depth).
+        starts: First row of each depth block.
+        ends: One past the last row of each depth block.
+        min_gap: Minimum distance between two labels, in rows.
+
+    Blocks thinner than ``min_gap`` that follow each other share one label
+    (e.g. "depths 7, 9"). Labels that are still too close are then pushed
+    apart, and kept inside the plotted rows.
+
+    """
+    groups: list[tuple[bool, list[int]]] = []  # (thin, block indices)
+    for b, (s, e) in enumerate(zip(starts, ends, strict=True)):
+        thin = bool(e - s < min_gap)
+        if thin and groups and groups[-1][0]:
+            groups[-1][1].append(b)
+        else:
+            groups.append((thin, [b]))
+
+    positions: list[float] = []
+    labels: list[str] = []
+    for _, blocks in groups:
+        positions.append((starts[blocks[0]] + ends[blocks[-1]] - 1) / 2)
+        ds = [int(depth[starts[b]]) for b in blocks]
+        if len(ds) == 1:
+            labels.append(f"depth {ds[0]}")
+        elif len(ds) <= 3:
+            labels.append("depths " + ", ".join(map(str, ds)))
+        else:
+            labels.append(f"depths {ds[0]}–{ds[-1]}")
+
+    # Push apart: downwards from the top, then upwards from the bottom.
+    top, bottom = -0.5 + min_gap / 2, len(depth) - 0.5 - min_gap / 2
+    for i in range(len(positions)):
+        floor = top if i == 0 else positions[i - 1] + min_gap
+        positions[i] = max(positions[i], floor)
+    for i in reversed(range(len(positions))):
+        ceiling = bottom if i == len(positions) - 1 else positions[i + 1] - min_gap
+        positions[i] = min(positions[i], ceiling)
+    return positions, labels
+
+
 def plot_q_heatmap(
     game: BalanceGame,
     q_tables: list[Mapping],
@@ -163,8 +213,13 @@ def plot_q_heatmap(
         labels = [state_label(states[i]) for i in row_state]
         ax.set_yticks(range(len(labels)), labels, fontsize=7, family="monospace")
     else:
-        ticks = (starts + ends - 1) / 2
-        ax.set_yticks(ticks, [f"depth {d}" for d in depth[starts]])
+        fontsize = 9
+        # Rows per point of axes height, to express the label height in rows.
+        fig = ax.get_figure(root=True)
+        axes_height_pt = ax.get_position().height * fig.get_figheight() * 72
+        min_gap = 1.5 * fontsize * len(depth) / axes_height_pt
+        ticks, tick_labels = depth_ticks(depth, starts, ends, min_gap)
+        ax.set_yticks(ticks, tick_labels, fontsize=fontsize)
     ax.tick_params(axis="y", length=0)
 
     n_measurements = len(game.measurements)
