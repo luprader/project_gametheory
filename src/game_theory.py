@@ -27,7 +27,7 @@ def build_extensive_form(
     counterfeit_type: CounterfeitType | int,
     coins: Sequence[Coin],
     *,
-    mode: PayoffMode = "identification",
+    strategy_compact: bool = False,
 ) -> nx.DiGraph:
     """Build a measurement tree or full game graph for the balance puzzle.
 
@@ -53,20 +53,17 @@ def build_extensive_form(
         counterfeit_type: Number of counterfeit coins (int) or the counterfeit
             coin(s) as a string/iterable.
         coins: All coin labels.
-        mode: Payoff scheme for full game graph (ignored for type-specific
-            trees; call ``assign_payoffs`` there).
+        strategy_compact: For an integer counterfeit count, return solver-only
+            metadata instead of materializing ordered histories. Solver code
+            expands this specification lazily; it is not for plotting.
 
     Returns:
-        A directed acyclic graph. Node attributes include ``belief_state``,
-        ``sequence``, ``sequences``, ``used_measurements``,
-        ``used_measurement_sets``, ``depth``, ``identified``, and
-        ``converged``; full-graph nodes also carry ``payoff`` (from the
-        first parent reaching them; the per-edge ``reward`` is exact).
-        Edge attributes include ``measurement`` and ``outcome`` -- lists for
-        type-specific trees, and for the full graph a scalar unless several
-        measurements from the same parent reach the same child, in which
-        case parallel lists. Full-graph edges also carry ``probability``
-        and ``reward``.
+        By default, a DAG without payoff values. Its nodes include belief,
+        history, depth, identification, and convergence attributes; full-game
+        edges also carry transition probabilities. Call ``assign_payoffs`` to
+        add or update node payoffs and edge rewards. With
+        ``strategy_compact=True``, returns a solver-only graph containing the
+        root and game metadata; it is not suitable for plotting.
 
     """
     labels = tuple(sorted(coins))
@@ -106,17 +103,27 @@ def build_extensive_form(
         counterfeit_type=true_type,
         counterfeit_count=counterfeit_count,
         measurements=available,
-        belief_states=tuple(sorted(belief_states, key=lambda s: (len(s), s))),
+        belief_states=belief_states,
         root=0,
     )
-    if true_type is None:
-        tree.graph["mode"] = mode
+    if strategy_compact:
+        if true_type is not None:
+            msg = "strategy_compact requires an integer counterfeit count"
+            raise ValueError(msg)
+        tree.graph["strategy_compact"] = True
+        tree.add_node(
+            0,
+            belief_state=initial_belief,
+            depth=0,
+            identified=len(initial_belief) == 1,
+            converged=False,
+        )
+        return tree
 
     def add_node(
         belief: BeliefState,
         depth_: int,
         sequences: list[tuple[Measurement, ...]],
-        node_payoff: float,
     ) -> int:
         node = tree.number_of_nodes()
         attrs: dict = {
@@ -129,14 +136,12 @@ def build_extensive_form(
             "identified": len(belief) == 1,
             "converged": False,
         }
-        if true_type is None:
-            attrs["payoff"] = node_payoff
         tree.add_node(node, **attrs)
         node_id[(belief, depth_)] = node
         return node
 
     node_id: dict[tuple[BeliefState, int], int] = {}
-    add_node(initial_belief, 0, [()], 0.0)
+    add_node(initial_belief, 0, [()])
 
     # Breadth-first by depth: every parent (depth - 1) is expanded before a
     # node at `depth`, so its history lists are complete when it expands.
@@ -181,17 +186,6 @@ def build_extensive_form(
             ]
             if not new_sequences:
                 continue
-            reward = (
-                payoff(
-                    posterior,
-                    len(posterior) == 1,
-                    prior_belief=belief,
-                    initial_belief=initial_belief,
-                    mode=mode,
-                )
-                if true_type is None
-                else 0.0
-            )
             child_key = (posterior, depth + 1)
             if child_key in node_id:
                 child = node_id[child_key]
@@ -200,7 +194,7 @@ def build_extensive_form(
                     frozenset(seq) for seq in new_sequences
                 )
             else:
-                child = add_node(posterior, depth + 1, new_sequences, reward)
+                child = add_node(posterior, depth + 1, new_sequences)
                 pending.append(child)
 
             if tree.has_edge(node, child):
@@ -218,25 +212,23 @@ def build_extensive_form(
                     "outcome": [outcome] if true_type is not None else outcome,
                 }
                 if true_type is None:
-                    edge.update(
-                        probability=len(posterior) / len(belief),
-                        reward=reward,
-                    )
+                    edge["probability"] = len(posterior) / len(belief)
                 tree.add_edge(node, child, **edge)
 
     return tree
 
 
 def assign_payoffs(tree: nx.DiGraph, *, mode: PayoffMode = "identification") -> None:
-    """Assign or update the ``payoff`` attribute on every node of the tree in-place.
+    """Assign or update node payoffs and transition rewards in-place.
 
     Args:
-        tree: A type-specific extensive form produced by ``build_extensive_form``.
+        tree: Any extensive form produced by ``build_extensive_form``.
         mode: Payoff scheme to use.
 
     """
     root = tree.graph["root"]
     initial_belief = tree.nodes[root]["belief_state"]
+    tree.graph["payoff_mode"] = mode
     for node in tree.nodes:
         attrs = tree.nodes[node]
         parents = list(tree.predecessors(node))
@@ -247,6 +239,15 @@ def assign_payoffs(tree: nx.DiGraph, *, mode: PayoffMode = "identification") -> 
             attrs["belief_state"],
             attrs["identified"],
             prior_belief=prior_belief,
+            initial_belief=initial_belief,
+            mode=mode,
+        )
+
+    for source, target, attrs in tree.edges(data=True):
+        attrs["reward"] = payoff(
+            tree.nodes[target]["belief_state"],
+            tree.nodes[target]["identified"],
+            prior_belief=tree.nodes[source]["belief_state"],
             initial_belief=initial_belief,
             mode=mode,
         )
