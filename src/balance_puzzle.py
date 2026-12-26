@@ -83,7 +83,7 @@ def entropy(belief: BeliefState) -> float:
 
 def information_gain(measurement: Measurement, belief: BeliefState) -> float:
     """Compute the expected entropy reduction from making this measurement.
-    
+
     Partitions the belief state by the three possible outcomes (-1, 0, +1)
     and computes the prior entropy minus the expected posterior entropy.
     A value of 0 means the measurement is useless given the current belief.
@@ -94,8 +94,7 @@ def information_gain(measurement: Measurement, belief: BeliefState) -> float:
         outcome = get_outcome(measurement, coin)
         partitions.setdefault(outcome, set()).add(coin)
     expected_posterior = sum(
-        (len(part) / len(belief)) * entropy(tuple(part))
-        for part in partitions.values()
+        (len(part) / len(belief)) * entropy(tuple(part)) for part in partitions.values()
     )
     return prior - expected_posterior
 
@@ -122,44 +121,55 @@ def possible_belief_states(
         raise ValueError(msg)
 
     measurements = possible_measurements(labels)
-    initial = tuple(
-        sorted(
-            (
-                tuple(counterfeits)
-                for counterfeits in combinations(labels, counterfeit_count)
-            ),
-            key=lambda scenario: tuple(sorted(scenario)),
-        ),
-    )
+    scenarios = tuple(combinations(labels, counterfeit_count))
+    outcomes = _outcome_table(labels, scenarios, measurements)
+    initial = tuple(range(len(scenarios)))
     states = {initial}
     pending = [initial]
     while pending:
         belief_state = pending.pop()
-        for measurement in measurements:
-            outcome_groups: dict[Outcome, set[Type]] = {}
-            for counterfeit_type in belief_state:
-                outcome = get_outcome(measurement, counterfeit_type)
-                outcome_groups.setdefault(outcome, set()).add(counterfeit_type)
-            for possible_types in outcome_groups.values():
-                posterior = tuple(
-                    sorted(
-                        possible_types,
-                        key=lambda scenario: tuple(sorted(scenario)),
-                    ),
-                )
+        for row in outcomes:
+            groups: dict[int, list[int]] = {}
+            for scenario in belief_state:
+                groups.setdefault(row[scenario], []).append(scenario)
+            for group in groups.values():
+                posterior = tuple(group)
                 if posterior not in states:
                     states.add(posterior)
                     pending.append(posterior)
 
     return tuple(
-        sorted(
-            states,
-            key=lambda state: (
-                len(state),
-                tuple(tuple(sorted(scenario)) for scenario in state),
-            ),
-        ),
+        tuple(scenarios[i] for i in belief)
+        for belief in sorted(states, key=lambda belief: (len(belief), belief))
     )
+
+
+def _outcome_table(
+    labels: tuple[Coin, ...],
+    scenarios: tuple[Type, ...],
+    measurements: tuple[Measurement, ...],
+) -> tuple[tuple[int, ...], ...]:
+    """Outcome of every measurement for every scenario, as (-1, 0, 1) rows."""
+    coin_index = {coin: i for i, coin in enumerate(labels)}
+
+    def mask(coins: Iterable[Coin]) -> int:
+        bits = 0
+        for coin in coins:
+            bits |= 1 << coin_index[coin]
+        return bits
+
+    scenario_masks = [mask(scenario) for scenario in scenarios]
+    table = []
+    for left, right in measurements:
+        left_mask, right_mask = mask(left), mask(right)
+        row = []
+        for scenario_mask in scenario_masks:
+            difference = (scenario_mask & left_mask).bit_count() - (
+                scenario_mask & right_mask
+            ).bit_count()
+            row.append(-1 if difference > 0 else 1 if difference < 0 else 0)
+        table.append(tuple(row))
+    return tuple(table)
 
 
 def _as_type(counterfeit_type: CounterfeitType) -> Type:
