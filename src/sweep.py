@@ -1,10 +1,11 @@
 """Sweep solver + policy evaluation over (coins, counterfeits, payoff mode).
 
-Each configuration runs in a subprocess with a timeout, so one infeasible
-cell cannot hang the sweep: its status is recorded in ``manifest.csv`` and
-successful cells are aggregated into CSVs in ``results/sweep/`` after every
-configuration. Re-running skips configurations with a saved pickle unless
-``--force`` is given.
+Each configuration and payoff mode runs in a subprocess with a timeout, so one
+infeasible cell cannot hang the sweep: its status is recorded in
+``manifest.csv`` and successful cells are aggregated into CSVs in
+``results/sweep/`` after every cell. Re-running skips saved
+``(configuration, mode)`` cells unless ``--force`` is given, so new payoff modes
+only compute the missing cells.
 
 Usage: python src/sweep.py [--timeout 1800] [--configs 4:1,7:2] [--force]
 """
@@ -51,11 +52,18 @@ DEPTH_FIELDS = [
     "reach_probability",
     "conditional_share",
 ]
-MANIFEST_FIELDS = ["n_coins", "counterfeit_count", "status", "seconds", "note"]
+MANIFEST_FIELDS = [
+    "n_coins",
+    "counterfeit_count",
+    "payoff_mode",
+    "status",
+    "seconds",
+    "note",
+]
 
 
-def run_worker(n_coins: int, k: int, out_pickle: Path) -> None:
-    """Build, solve and evaluate one configuration for all payoff modes."""
+def run_worker(n_coins: int, k: int, mode: str, out_pickle: Path) -> None:
+    """Build, solve and evaluate one configuration for one payoff mode."""
     from evaluation import evaluate_policy
     from game_theory import assign_payoffs, build_core, solve_extensive_form
 
@@ -68,41 +76,40 @@ def run_worker(n_coins: int, k: int, out_pickle: Path) -> None:
         flush=True,
     )
     summary, lengths, by_depth = [], [], []
-    for mode in MODES:
-        assign_payoffs(core, mode=mode)
-        _values, policy = solve_extensive_form(core)
-        result = evaluate_policy(core, policy)
-        base = {
-            "n_coins": n_coins,
-            "counterfeit_count": k,
-            "payoff_mode": mode,
-            "n_beliefs": len(core["belief_states"]),
-            "n_measurements": len(core["measurements"]),
-            "n_nodes": len(core["node_belief"]),
-            "n_edges": len(core["edge_child"]),
-        }
-        summary.append({**base, **result["summary"]})
-        lengths.extend(
-            {**base, "length": d, "probability": p}
-            for d, p in sorted(result["lengths"].items())
+    assign_payoffs(core, mode=mode)
+    _values, policy = solve_extensive_form(core)
+    result = evaluate_policy(core, policy)
+    base = {
+        "n_coins": n_coins,
+        "counterfeit_count": k,
+        "payoff_mode": mode,
+        "n_beliefs": len(core["belief_states"]),
+        "n_measurements": len(core["measurements"]),
+        "n_nodes": len(core["node_belief"]),
+        "n_edges": len(core["edge_child"]),
+    }
+    summary.append({**base, **result["summary"]})
+    lengths.extend(
+        {**base, "length": d, "probability": p}
+        for d, p in sorted(result["lengths"].items())
+    )
+    for (depth, pan), prob in sorted(result["by_depth"].items()):
+        reach = result["reach"].get(depth, 0.0)
+        by_depth.append(
+            {
+                **base,
+                "depth": depth,
+                "pan_size": pan,
+                "probability": prob,
+                "reach_probability": reach,
+                "conditional_share": prob / reach if reach > 0 else 0.0,
+            },
         )
-        for (depth, pan), prob in sorted(result["by_depth"].items()):
-            reach = result["reach"].get(depth, 0.0)
-            by_depth.append(
-                {
-                    **base,
-                    "depth": depth,
-                    "pan_size": pan,
-                    "probability": prob,
-                    "reach_probability": reach,
-                    "conditional_share": prob / reach if reach > 0 else 0.0,
-                },
-            )
-        print(f"MODE_DONE {mode}", flush=True)
     tmp = out_pickle.with_suffix(".tmp")
     with open(tmp, "wb") as f:
         pickle.dump({"summary": summary, "lengths": lengths, "by_depth": by_depth}, f)
     tmp.rename(out_pickle)
+    print("MODE_DONE", mode, flush=True)
     print("DONE", flush=True)
 
 
@@ -154,11 +161,16 @@ def main() -> None:
     parser.add_argument("--configs", default=None)
     parser.add_argument("--out", default="results/sweep")
     parser.add_argument("--force", action="store_true")
-    parser.add_argument("--worker", nargs=3, metavar=("N", "K", "PICKLE"))
+    parser.add_argument("--worker", nargs=4, metavar=("N", "K", "MODE", "PICKLE"))
     args = parser.parse_args()
 
     if args.worker:
-        run_worker(int(args.worker[0]), int(args.worker[1]), Path(args.worker[2]))
+        run_worker(
+            int(args.worker[0]),
+            int(args.worker[1]),
+            args.worker[2],
+            Path(args.worker[3]),
+        )
         return
 
     # Workers always run under the project venv, even if this script was
@@ -168,62 +180,81 @@ def main() -> None:
 
     out_dir = Path(args.out)
     (out_dir / "raw").mkdir(parents=True, exist_ok=True)
-    manifest: dict[tuple[int, int], dict] = {}
+    manifest: dict[tuple[int, int, str], dict] = {}
     manifest_path = out_dir / "manifest.csv"
     if manifest_path.exists() and not args.force:
         with open(manifest_path, newline="") as f:
             for row in csv.DictReader(f):
-                manifest[(int(row["n_coins"]), int(row["counterfeit_count"]))] = row
+                if row.get("payoff_mode") is None:
+                    continue
+                manifest[
+                    (
+                        int(row["n_coins"]),
+                        int(row["counterfeit_count"]),
+                        row["payoff_mode"],
+                    )
+                ] = row
 
     for n_coins, k in parse_configs(args.configs):
-        pickle_path = out_dir / "raw" / f"n{n_coins}_k{k}.pkl"
-        if pickle_path.exists() and not args.force:
-            print(f"n={n_coins} k={k} cached", flush=True)
-            continue
-        print(f"n={n_coins} k={k} running (timeout {args.timeout:g}s)...", flush=True)
-        start = time.perf_counter()
-        status, note = "failed", ""
-        try:
-            proc = subprocess.run(
-                [
-                    worker_python,
-                    str(Path(__file__).resolve()),
-                    "--worker",
-                    str(n_coins),
-                    str(k),
-                    str(pickle_path),
-                ],
-                check=False,
-                timeout=args.timeout,
-                capture_output=True,
-                text=True,
+        for mode in MODES:
+            pickle_path = out_dir / "raw" / f"n{n_coins}_k{k}_{mode}.pkl"
+            if pickle_path.exists() and not args.force:
+                print(f"n={n_coins} k={k} mode={mode} cached", flush=True)
+                continue
+            print(
+                f"n={n_coins} k={k} mode={mode} running "
+                f"(timeout {args.timeout:g}s)...",
+                flush=True,
             )
-            elapsed = time.perf_counter() - start
-            lines = (proc.stdout or "").strip().splitlines()
-            if proc.returncode == 0 and pickle_path.exists():
-                status, note = "ok", lines[-2] if len(lines) > 1 else ""
-            else:
-                tail = (proc.stderr or proc.stdout or "").strip().splitlines()
-                note = tail[-1][:200] if tail else f"exit {proc.returncode}"
-        except subprocess.TimeoutExpired as exc:
-            elapsed = time.perf_counter() - start
-            status = "timeout"
-            out = (
-                exc.stdout.decode()
-                if isinstance(exc.stdout, bytes)
-                else (exc.stdout or "")
+            start = time.perf_counter()
+            status, note = "failed", ""
+            try:
+                proc = subprocess.run(
+                    [
+                        worker_python,
+                        str(Path(__file__).resolve()),
+                        "--worker",
+                        str(n_coins),
+                        str(k),
+                        mode,
+                        str(pickle_path),
+                    ],
+                    check=False,
+                    timeout=args.timeout,
+                    capture_output=True,
+                    text=True,
+                )
+                elapsed = time.perf_counter() - start
+                lines = (proc.stdout or "").strip().splitlines()
+                if proc.returncode == 0 and pickle_path.exists():
+                    status, note = "ok", lines[-2] if len(lines) > 1 else ""
+                else:
+                    tail = (proc.stderr or proc.stdout or "").strip().splitlines()
+                    note = tail[-1][:200] if tail else f"exit {proc.returncode}"
+            except subprocess.TimeoutExpired as exc:
+                elapsed = time.perf_counter() - start
+                status = "timeout"
+                out = (
+                    exc.stdout.decode()
+                    if isinstance(exc.stdout, bytes)
+                    else (exc.stdout or "")
+                )
+                lines = out.strip().splitlines()
+                note = lines[-1][:200] if lines else "no output"
+            manifest[(n_coins, k, mode)] = {
+                "n_coins": n_coins,
+                "counterfeit_count": k,
+                "payoff_mode": mode,
+                "status": status,
+                "seconds": round(elapsed, 2),
+                "note": note,
+            }
+            aggregate(out_dir, manifest)
+            print(
+                f"n={n_coins} k={k} mode={mode} {status} "
+                f"in {elapsed:.1f}s ({note})",
+                flush=True,
             )
-            lines = out.strip().splitlines()
-            note = lines[-1][:200] if lines else "no output"
-        manifest[(n_coins, k)] = {
-            "n_coins": n_coins,
-            "counterfeit_count": k,
-            "status": status,
-            "seconds": round(elapsed, 2),
-            "note": note,
-        }
-        aggregate(out_dir, manifest)
-        print(f"n={n_coins} k={k} {status} in {elapsed:.1f}s ({note})", flush=True)
     aggregate(out_dir, manifest)
     print(f"done: results in {out_dir}", flush=True)
 
