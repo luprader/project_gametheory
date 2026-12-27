@@ -6,12 +6,18 @@ depth of the terminal node reached (identified or converged); the player
 to move at even depths is player 1.
 """
 
+from typing import Any, cast
+
 import networkx as nx
+
+from game_theory import Core, PayoffMode, _core_rewards
 
 
 def evaluate_policy(
-    tree: nx.DiGraph,
+    game: Core | nx.DiGraph,
     policy: dict[tuple[int, int], tuple[int, ...]],
+    *,
+    mode: PayoffMode | None = None,
 ) -> dict:
     """Evaluate ``policy`` exactly under uniform tie-breaking.
 
@@ -22,6 +28,14 @@ def evaluate_policy(
     playing a measurement with that pan size) and ``reach`` (depth ->
     probability of reaching it).
     """
+    core: Core | None = None
+    if isinstance(game, dict):
+        core = game
+    elif game.graph.get("core") is not None:
+        core = game.graph["core"]
+    if core is not None:
+        return _evaluate_core(core, policy, mode)
+    tree = cast(nx.DiGraph, game)
     nodes = list(tree)
     position = {node: i for i, node in enumerate(nodes)}
     sizes = [len(tree.nodes[n]["belief_state"]) for n in nodes]
@@ -152,4 +166,116 @@ def evaluate_policy(
         "lengths": lengths,
         "by_depth": by_depth,
         "reach": reach_by_depth,
+    }
+
+
+def _evaluate_core(
+    core: Core,
+    policy: dict[tuple[int, int], tuple[int, ...]],
+    mode: PayoffMode | None = None,
+) -> dict[str, Any]:
+    """Evaluate ``policy`` directly on the compact core (uniform ties)."""
+    resolved: PayoffMode = mode or core.get("payoff_mode", "identification")
+    rewards = _core_rewards(core, resolved)
+    node_belief, node_depth = core["node_belief"], core["node_depth"]
+    indptr = core["indptr"]
+    e_child, e_meas, e_prob = core["edge_child"], core["edge_meas"], core["edge_prob"]
+    sizes = core["belief_sizes"]
+    node_sizes = [sizes[int(b)] for b in node_belief]
+    pan_sizes = [len(m[0]) for m in core["measurements"]]
+    n = len(node_belief)
+
+    def tied(p: int) -> tuple[int, ...]:
+        return policy.get((int(node_belief[p]), int(node_depth[p])), ())
+
+    def groups_for(
+        p: int,
+        actions: tuple[int, ...],
+    ) -> dict[tuple[tuple[int, float, float], ...], int]:
+        items_by_meas: dict[int, list[tuple[int, float, float]]] = {}
+        wanted = set(actions)
+        for e in range(indptr[p], indptr[p + 1]):
+            idx = int(e_meas[e])
+            if idx in wanted:
+                items_by_meas.setdefault(idx, []).append(
+                    (int(e_child[e]), float(e_prob[e]), float(rewards[e])),
+                )
+        groups: dict[tuple[tuple[int, float, float], ...], int] = {}
+        for idx in actions:
+            signature = tuple(items_by_meas.get(idx, ()))
+            groups[signature] = groups.get(signature, 0) + 1
+        return groups
+
+    exp_len = [0.0] * n
+    p_id = [[0.0, 0.0] for _ in range(n)]
+    p_unr = [0.0] * n
+    exp_pay = [[0.0, 0.0] for _ in range(n)]
+    for p in range(n - 1, -1, -1):
+        actions = tied(p)
+        if indptr[p] == indptr[p + 1] or not actions:
+            p_unr[p] = 0.0 if node_sizes[p] == 1 else 1.0
+            continue
+        mover = int(node_depth[p]) % 2
+        for signature, count in groups_for(p, actions).items():
+            weight = count / len(actions)
+            for child, prob, rew in signature:
+                w = weight * prob
+                exp_len[p] += w * (1 + exp_len[child])
+                exp_pay[p][mover] += w * rew
+                exp_pay[p][0] += w * exp_pay[child][0]
+                exp_pay[p][1] += w * exp_pay[child][1]
+                if node_sizes[child] == 1:
+                    p_id[p][mover] += w
+                else:
+                    p_id[p][0] += w * p_id[child][0]
+                    p_id[p][1] += w * p_id[child][1]
+                    p_unr[p] += w * p_unr[child]
+
+    reach = [0.0] * n
+    reach[core["root"]] = 1.0
+    lengths: dict[int, float] = {}
+    by_depth: dict[tuple[int, int], float] = {}
+    reach_bd: dict[int, float] = {}
+    for p in range(n):
+        if reach[p] == 0.0:
+            continue
+        actions = tied(p)
+        depth = int(node_depth[p])
+        if indptr[p] == indptr[p + 1] or not actions:
+            lengths[depth] = lengths.get(depth, 0.0) + reach[p]
+            continue
+        reach_bd[depth] = reach_bd.get(depth, 0.0) + reach[p]
+        pan_counts: dict[int, int] = {}
+        for idx in actions:
+            pan_counts[pan_sizes[idx]] = pan_counts.get(pan_sizes[idx], 0) + 1
+        for pan, cnt in pan_counts.items():
+            key = (depth, pan)
+            by_depth[key] = by_depth.get(key, 0.0) + reach[p] * cnt / len(actions)
+        for signature, cnt in groups_for(p, actions).items():
+            weight = reach[p] * cnt / len(actions)
+            for child, prob, _rew in signature:
+                reach[child] += weight * prob
+
+    root = core["root"]
+    support = [d for d, prob in lengths.items() if prob > 1e-15]
+    pay0, pay1 = exp_pay[root]
+    total_pay = pay0 + pay1
+    depths = [int(d) for d in node_depth]
+    return {
+        "summary": {
+            "expected_length": exp_len[root],
+            "min_length": min(support) if support else 0,
+            "max_length": max(support) if support else 0,
+            "structural_max_depth": max(depths) if depths else 0,
+            "p_player1_identifies": p_id[root][0],
+            "p_player2_identifies": p_id[root][1],
+            "p_unresolved": p_unr[root],
+            "expected_payoff_player1": pay0,
+            "expected_payoff_player2": pay1,
+            "payoff_share_player1": pay0 / total_pay if total_pay > 0 else 0.0,
+            "payoff_share_player2": pay1 / total_pay if total_pay > 0 else 0.0,
+        },
+        "lengths": lengths,
+        "by_depth": by_depth,
+        "reach": reach_bd,
     }

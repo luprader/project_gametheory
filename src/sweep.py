@@ -6,7 +6,7 @@ successful cells are aggregated into CSVs in ``results/sweep/`` after every
 configuration. Re-running skips configurations with a saved pickle unless
 ``--force`` is given.
 
-Usage: python src/sweep.py [--timeout 600] [--configs 4:1,7:2] [--force]
+Usage: python src/sweep.py [--timeout 1800] [--configs 4:1,7:2] [--force]
 """
 
 import argparse
@@ -57,29 +57,29 @@ MANIFEST_FIELDS = ["n_coins", "counterfeit_count", "status", "seconds", "note"]
 def run_worker(n_coins: int, k: int, out_pickle: Path) -> None:
     """Build, solve and evaluate one configuration for all payoff modes."""
     from evaluation import evaluate_policy
-    from game_theory import assign_payoffs, build_extensive_form, solve_extensive_form
+    from game_theory import assign_payoffs, build_core, solve_extensive_form
 
     coins = tuple("ABCDEFGHIJ"[:n_coins])
     print("BUILD_START", flush=True)
-    tree = build_extensive_form(k, coins)
+    core = build_core(k, coins)
     print(
-        f"BUILD_DONE beliefs={len(tree.graph['belief_states'])} "
-        f"nodes={len(tree)} edges={tree.number_of_edges()}",
+        f"BUILD_DONE beliefs={len(core['belief_states'])} "
+        f"nodes={len(core['node_belief'])} edges={len(core['edge_child'])}",
         flush=True,
     )
     summary, lengths, by_depth = [], [], []
     for mode in MODES:
-        assign_payoffs(tree, mode=mode)
-        _values, policy = solve_extensive_form(tree)
-        result = evaluate_policy(tree, policy)
+        assign_payoffs(core, mode=mode)
+        _values, policy = solve_extensive_form(core)
+        result = evaluate_policy(core, policy)
         base = {
             "n_coins": n_coins,
             "counterfeit_count": k,
             "payoff_mode": mode,
-            "n_beliefs": len(tree.graph["belief_states"]),
-            "n_measurements": len(tree.graph["measurements"]),
-            "n_nodes": len(tree),
-            "n_edges": tree.number_of_edges(),
+            "n_beliefs": len(core["belief_states"]),
+            "n_measurements": len(core["measurements"]),
+            "n_nodes": len(core["node_belief"]),
+            "n_edges": len(core["edge_child"]),
         }
         summary.append({**base, **result["summary"]})
         lengths.extend(
@@ -136,7 +136,7 @@ def aggregate(out_dir: Path, manifest: dict) -> None:
 
 
 def parse_configs(text: str | None) -> list[tuple[int, int]]:
-    """Parse ``n:k,n:k`` pairs, or default to n=4..8, k at most n/2."""
+    """Parse ``n:k,n:k`` pairs, or default to n=4..10, k at most n/2."""
     if text:
         configs = []
         for pair in text.split(","):
@@ -144,13 +144,13 @@ def parse_configs(text: str | None) -> list[tuple[int, int]]:
                 n_text, k_text = pair.split(":")
                 configs.append((int(n_text), int(k_text)))
         return configs
-    return [(n, k) for n in range(4, 9) for k in range(1, n // 2 + 1)]
+    return [(n, k) for n in range(4, 11) for k in range(1, n // 2 + 1)]
 
 
 def main() -> None:
     """Run the sweep (or one worker subprocess with ``--worker``)."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--timeout", type=float, default=600)
+    parser.add_argument("--timeout", type=float, default=1800)
     parser.add_argument("--configs", default=None)
     parser.add_argument("--out", default="results/sweep")
     parser.add_argument("--force", action="store_true")

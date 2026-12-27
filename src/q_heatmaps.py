@@ -9,7 +9,7 @@ from matplotlib.legend import Legend
 from matplotlib.lines import Line2D
 from matplotlib.transforms import offset_copy
 
-from plotting_lukas import format_belief_state, format_measurement
+from plotting import format_belief_state, format_measurement
 from q_learning_wille import BalanceGame
 
 UNAVAILABLE_COLOR = "#9e9e9e"  # used measurement / never stored

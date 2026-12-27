@@ -20,6 +20,7 @@ from balance_puzzle import (
     Type,
     possible_belief_states,
 )
+from game_theory import Core
 
 type Color = tuple[float, float, float, float]
 
@@ -70,6 +71,38 @@ def legend_fontsize(ax: Axes) -> float:
     return 10.0 * height_inches / 7.4
 
 
+def _shown_types(tree: nx.DiGraph) -> list[Type]:
+    """Counterfeit types present in the plotted graph (singleton beliefs)."""
+    types: set[Type] = set()
+    for belief_state in nx.get_node_attributes(tree, "belief_state").values():
+        if len(belief_state) == 1:
+            types.add(belief_state[0])
+    return sorted(types)
+
+
+def _shown_measurements(
+    tree: nx.DiGraph,
+) -> list[tuple[int, Measurement]]:
+    """Measurements present on plotted edges, as ``(1-based index, meas)``."""
+    measurements = tree.graph["measurements"]
+    measurement_index = {
+        measurement: index for index, measurement in enumerate(measurements, start=1)
+    }
+    indices: set[int] = set()
+    for _, _, data in tree.edges(data=True):
+        raw = data.get("measurement_indices")
+        if raw is not None:
+            if isinstance(raw, int):
+                indices.add(raw)
+            else:
+                indices.update(int(i) for i in raw)
+        else:
+            meas = data["measurement"]
+            for measurement in meas if isinstance(meas, list) else [meas]:
+                indices.add(measurement_index[measurement] - 1)
+    return [(index + 1, measurements[index]) for index in sorted(indices)]
+
+
 def _styled_copy(
     tree: nx.DiGraph,
     palette: Mapping[Type, Color],
@@ -95,12 +128,23 @@ def _styled_copy(
 def _add_legends(
     ax: Axes,
     palette: Mapping[Type, Color],
-    measurements: Sequence[Measurement],
+    measurements: Sequence[tuple[int, Measurement]],
     outcome_colors: Mapping[int, str] | None = None,
+    shown_types: Sequence[Type] | None = None,
 ) -> None:
-    """Add belief-state and measurement legends (and outcomes, if given)."""
+    """Add belief-state and measurement legends (and outcomes, if given).
+
+    The belief-state legend is always added, restricted to ``shown_types``
+    when given; the measurement legend only appears with annotations and
+    lists only the ``(index, measurement)`` pairs shown on the plotted edges.
+    """
     fontsize = legend_fontsize(ax)
-    handles, labels = palette_legend_handles(palette)
+    state_palette = (
+        {t: palette[t] for t in shown_types if t in palette}
+        if shown_types is not None
+        else palette
+    )
+    handles, labels = palette_legend_handles(state_palette)
     state_legend = ax.legend(
         handles=handles,
         labels=labels,
@@ -111,13 +155,15 @@ def _add_legends(
         bbox_to_anchor=(1.0, 1.0),
     )
     ax.add_artist(state_legend)
+    if not measurements:
+        return
     measurement_legend = ax.legend(
         handles=[
             Line2D([0], [0], color="dimgray", linewidth=1.5) for _ in measurements
         ],
         labels=[
             f"{index}: {format_measurement(measurement)}"
-            for index, measurement in enumerate(measurements, start=1)
+            for index, measurement in measurements
         ],
         title="Measurements",
         fontsize=fontsize,
@@ -155,12 +201,16 @@ def plot_tree(
     tree: nx.DiGraph,
     coins: Sequence[str],
     axis: Axes | None = None,
-    show_annotations: bool = True,
+    annotate_edges: bool = False,
     node_size: float = 200.0,
     dpi: int = 300,
     layout_engine: str = "twopi",
 ) -> None:
-    """Plot a type-specific tree using twopi positioning."""
+    """Plot a type-specific tree using twopi positioning.
+
+    With ``annotate_edges`` edge labels and the measurement legend are shown;
+    the belief-state legend is always shown.
+    """
     if tree.number_of_nodes() == 0:
         msg = "cannot plot an empty tree"
         raise ValueError(msg)
@@ -183,7 +233,7 @@ def plot_tree(
     edge_labels = {}
     for source, target, data in graph.edges(data=True):
         data["label"] = ""
-        if not show_annotations:
+        if not annotate_edges:
             continue
         edge_measurements = data["measurement"]
         if not isinstance(edge_measurements, list):
@@ -205,7 +255,7 @@ def plot_tree(
         )
         for node in agraph.nodes()
     }
-    if show_annotations:
+    if annotate_edges:
         for index, (source, target, _) in enumerate(graph.edges(data=True)):
             rows = edge_labels.get((str(source), str(target)))
             if rows is None:
@@ -237,8 +287,12 @@ def plot_tree(
     ax.imshow(image)
     ax.set_axis_off()
 
-    if show_annotations:
-        _add_legends(ax, palette, measurements)
+    _add_legends(
+        ax,
+        palette,
+        _shown_measurements(tree) if annotate_edges else (),
+        shown_types=_shown_types(tree),
+    )
 
     if fig is not None:
         plt.show()
@@ -249,18 +303,20 @@ def plot_tree_dot(
     tree: nx.DiGraph,
     coins: Sequence[str],
     axis: Axes | None = None,
-    show_annotations: bool = True,
+    annotate_edges: bool = False,
     node_size: float = 200.0,
     dpi: int = 300,
 ) -> None:
-    """Plot a tree using Graphviz ``dot`` layout, with labels along edges.
+    """Plot a tree using Graphviz ``dot`` layout, optionally with edge labels.
 
-    ``dot`` computes node positions and renders the nodes/edges; the edge
-    labels are then overlaid in matplotlib (Graphviz labels are always
-    horizontal) centred on each edge, rotated along the edge direction,
-    on a single line without breaks. Each measurement index is coloured
-    by its outcome (-1 left-heavy, 0 balance, 1 right-heavy; see
-    ``OUTCOME_COLORS``).
+    ``dot`` computes node positions and renders the nodes/edges. If
+    ``annotate_edges`` (default ``False``), measurement indices are
+    overlaid in matplotlib (Graphviz labels are always horizontal) centred
+    on each edge, rotated along the edge direction, on a single line
+    without breaks, each coloured by its outcome (-1 left-heavy,
+    0 balance, 1 right-heavy; see ``OUTCOME_COLORS``); the measurement
+    and outcomes legends are then included as well. The belief-state
+    legend is always shown.
     """
     if tree.number_of_nodes() == 0:
         msg = "cannot plot an empty tree"
@@ -310,7 +366,7 @@ def plot_tree_dot(
     ax.set_aspect("equal")
     ax.set_axis_off()
 
-    if show_annotations:
+    if annotate_edges:
         label_groups: list[
             tuple[list[Any], tuple[float, float], tuple[float, float]]
         ] = []
@@ -392,8 +448,127 @@ def plot_tree_dot(
                 cursor += text_width
         scratch.remove()
 
-        _add_legends(ax, palette, measurements, OUTCOME_COLORS)
+    _add_legends(
+        ax,
+        palette,
+        _shown_measurements(tree) if annotate_edges else (),
+        OUTCOME_COLORS if annotate_edges else None,
+        shown_types=_shown_types(tree),
+    )
 
     if fig is not None:
         plt.show()
         plt.close(fig)
+
+
+def policy_subgraph(
+    game: Core | nx.DiGraph,
+    policy: Mapping[tuple[int, int], tuple[int, ...]],
+    *,
+    single_trajectory: bool = False,
+) -> nx.DiGraph:
+    """DiGraph of only the nodes/edges traversed under ``policy``.
+
+    ``game`` is a compact core (``build_core``) or a DiGraph carrying one.
+    Traversal follows the union of tied actions in ``policy`` from the
+    root; edge labels list only the traversed measurement indices. With
+    ``single_trajectory``, only the first tied action at each state is
+    followed (one measurement per depth along any path).
+    """
+    core = game if isinstance(game, dict) else game.graph.get("core")
+    if core is None:
+        msg = "policy_subgraph requires a compact core (build_core)"
+        raise ValueError(msg)
+    node_belief, node_depth = core["node_belief"], core["node_depth"]
+    indptr = core["indptr"]
+    e_child, e_meas = core["edge_child"], core["edge_meas"]
+    e_out, e_prob = core["edge_outcome"], core["edge_prob"]
+    measurements = core["measurements"]
+    belief_states = core["belief_states"]
+    sizes = core["belief_sizes"]
+    converged = core["converged"]
+
+    visited: set[int] = {core["root"]}
+    queued: set[int] = {core["root"]}
+    stack = [core["root"]]
+    merged: dict[tuple[int, int], list] = {}
+    while stack:
+        src = stack.pop()
+        actions = policy.get((int(node_belief[src]), int(node_depth[src])), ())
+        if not actions:
+            continue
+        allowed = {actions[0]} if single_trajectory else set(actions)
+        for e in range(indptr[src], indptr[src + 1]):
+            if int(e_meas[e]) not in allowed:
+                continue
+            dst = int(e_child[e])
+            visited.add(dst)
+            if dst not in queued:
+                queued.add(dst)
+                stack.append(dst)
+            entry = merged.get((src, dst))
+            if entry is None:
+                merged[(src, dst)] = [
+                    [int(e_meas[e])],
+                    [int(e_out[e])],
+                    float(e_prob[e]),
+                ]
+            else:
+                entry[0].append(int(e_meas[e]))
+                entry[1].append(int(e_out[e]))
+
+    graph = nx.DiGraph(model="balance-puzzle Bayesian game graph")
+    graph.graph.update(
+        counterfeit_type=None,
+        counterfeit_count=core["counterfeit_count"],
+        measurements=measurements,
+        belief_states=belief_states,
+        root=core["root"],
+        core=core,
+    )
+    for node in sorted(visited):
+        bid = int(node_belief[node])
+        graph.add_node(
+            node,
+            belief_state=belief_states[bid],
+            belief_index=bid,
+            depth=int(node_depth[node]),
+            identified=sizes[bid] == 1,
+            converged=bool(converged[node]),
+        )
+    for (src, dst), (indices, outcomes, probability) in merged.items():
+        meas = [measurements[i] for i in indices]
+        graph.add_edge(
+            src,
+            dst,
+            measurement=meas[0] if len(meas) == 1 else meas,
+            outcome=outcomes[0] if len(meas) == 1 else outcomes,
+            probability=probability,
+            measurement_indices=indices[0] if len(meas) == 1 else indices,
+        )
+    return graph
+
+
+def plot_policy(
+    game: Core | nx.DiGraph,
+    policy: Mapping[tuple[int, int], tuple[int, ...]],
+    coins: Sequence[str],
+    axis: Axes | None = None,
+    annotate_edges: bool = False,
+    single_trajectory: bool = False,
+    node_size: float = 200.0,
+    dpi: int = 300,
+) -> None:
+    """Plot only the part of the game actually traversed under ``policy``.
+
+    With ``single_trajectory``, only the first tied action at each state
+    is followed, giving one measurement per depth along any path.
+    """
+    plot_tree_dot(
+        policy_subgraph(game, policy, single_trajectory=single_trajectory),
+        coins,
+        axis,
+        annotate_edges=annotate_edges,
+        node_size=node_size,
+        dpi=dpi,
+    )

@@ -172,6 +172,39 @@ def _outcome_table(
     return tuple(table)
 
 
+def _outcome_masks(
+    labels: tuple[Coin, ...],
+    scenarios: tuple[Type, ...],
+    measurements: tuple[Measurement, ...],
+) -> tuple[tuple[int, int, int], ...]:
+    """Per measurement, scenario bitmasks for outcomes (-1, 0, +1)."""
+    coin_index = {coin: i for i, coin in enumerate(labels)}
+
+    def mask(coins: Iterable[Coin]) -> int:
+        bits = 0
+        for coin in coins:
+            bits |= 1 << coin_index[coin]
+        return bits
+
+    scenario_masks = [mask(scenario) for scenario in scenarios]
+    masks = []
+    for left, right in measurements:
+        left_mask, right_mask = mask(left), mask(right)
+        neg = zero = pos = 0
+        for i, scenario_mask in enumerate(scenario_masks):
+            difference = (scenario_mask & left_mask).bit_count() - (
+                scenario_mask & right_mask
+            ).bit_count()
+            if difference > 0:
+                neg |= 1 << i
+            elif difference < 0:
+                pos |= 1 << i
+            else:
+                zero |= 1 << i
+        masks.append((neg, zero, pos))
+    return tuple(masks)
+
+
 def _as_type(counterfeit_type: CounterfeitType) -> Type:
     scenario = (
         (counterfeit_type,)
