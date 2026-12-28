@@ -1,0 +1,52 @@
+n_coins,counterfeit_count,payoff_mode,status,seconds,note
+4,1,cumulative_ratio,ok,0.21,MODE_DONE cumulative_ratio
+4,1,identification,ok,0.28,MODE_DONE identification
+4,1,information_gain,ok,0.21,MODE_DONE information_gain
+4,2,cumulative_ratio,ok,0.22,MODE_DONE cumulative_ratio
+4,2,identification,ok,0.21,MODE_DONE identification
+4,2,information_gain,ok,0.22,MODE_DONE information_gain
+5,1,cumulative_ratio,ok,0.23,MODE_DONE cumulative_ratio
+5,1,identification,ok,0.22,MODE_DONE identification
+5,1,information_gain,ok,0.22,MODE_DONE information_gain
+5,2,cumulative_ratio,ok,0.25,MODE_DONE cumulative_ratio
+5,2,identification,ok,0.25,MODE_DONE identification
+5,2,information_gain,ok,0.25,MODE_DONE information_gain
+6,1,cumulative_ratio,ok,0.31,MODE_DONE cumulative_ratio
+6,1,identification,ok,0.31,MODE_DONE identification
+6,1,information_gain,ok,0.31,MODE_DONE information_gain
+6,2,cumulative_ratio,ok,1.58,MODE_DONE cumulative_ratio
+6,2,identification,ok,1.65,MODE_DONE identification
+6,2,information_gain,ok,1.49,MODE_DONE information_gain
+6,3,cumulative_ratio,ok,3.35,MODE_DONE cumulative_ratio
+6,3,identification,ok,3.43,MODE_DONE identification
+6,3,information_gain,ok,2.95,MODE_DONE information_gain
+7,1,cumulative_ratio,ok,1.36,MODE_DONE cumulative_ratio
+7,1,identification,ok,1.41,MODE_DONE identification
+7,1,information_gain,ok,1.27,MODE_DONE information_gain
+7,2,cumulative_ratio,ok,43.31,MODE_DONE cumulative_ratio
+7,2,identification,ok,41.54,MODE_DONE identification
+7,2,information_gain,ok,35.96,MODE_DONE information_gain
+7,3,cumulative_ratio,ok,420.42,MODE_DONE cumulative_ratio
+7,3,identification,ok,455.19,MODE_DONE identification
+7,3,information_gain,ok,355.74,MODE_DONE information_gain
+8,1,cumulative_ratio,ok,16.6,MODE_DONE cumulative_ratio
+8,1,identification,ok,17.15,MODE_DONE identification
+8,1,information_gain,ok,14.78,MODE_DONE information_gain
+8,2,cumulative_ratio,timeout,1802.81,BUILD_DONE beliefs=65808 nodes=752802 edges=968214429
+8,2,identification,timeout,1802.85,BUILD_DONE beliefs=65808 nodes=752802 edges=968214429
+8,2,information_gain,timeout,1802.76,BUILD_DONE beliefs=65808 nodes=752802 edges=968214429
+8,3,cumulative_ratio,failed,1101.82,OverflowError: signed integer is greater than maximum
+8,3,identification,failed,1079.0,OverflowError: signed integer is greater than maximum
+8,3,information_gain,failed,1086.46,OverflowError: signed integer is greater than maximum
+8,4,cumulative_ratio,failed,1122.21,OverflowError: signed integer is greater than maximum
+8,4,identification,failed,1135.63,OverflowError: signed integer is greater than maximum
+8,4,information_gain,failed,1131.3,OverflowError: signed integer is greater than maximum
+9,1,cumulative_ratio,ok,207.67,MODE_DONE cumulative_ratio
+9,1,identification,ok,214.63,MODE_DONE identification
+9,1,information_gain,ok,175.51,MODE_DONE information_gain
+9,2,cumulative_ratio,timeout,1802.61,BUILD_START
+9,2,identification,timeout,1802.3,BUILD_START
+9,2,information_gain,timeout,1802.24,BUILD_START
+9,3,cumulative_ratio,failed,981.86,OverflowError: signed integer is greater than maximum
+9,3,identification,failed,986.87,OverflowError: signed integer is greater than maximum
+9,3,information_gain,failed,985.93,OverflowError: signed integer is greater than maximum

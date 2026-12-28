@@ -143,7 +143,7 @@ def aggregate(out_dir: Path, manifest: dict) -> None:
 
 
 def parse_configs(text: str | None) -> list[tuple[int, int]]:
-    """Parse ``n:k,n:k`` pairs, or default to n=4..10, k at most n/2."""
+    """Parse ``n:k,n:k`` pairs, or default to n=4..9, k at most n/2."""
     if text:
         configs = []
         for pair in text.split(","):
@@ -151,7 +151,7 @@ def parse_configs(text: str | None) -> list[tuple[int, int]]:
                 n_text, k_text = pair.split(":")
                 configs.append((int(n_text), int(k_text)))
         return configs
-    return [(n, k) for n in range(4, 11) for k in range(1, n // 2 + 1)]
+    return [(n, k) for n in range(4, 10) for k in range(1, n // 2 + 1)]
 
 
 def main() -> None:
