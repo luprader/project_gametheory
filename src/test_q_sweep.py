@@ -113,7 +113,7 @@ def check_sweep() -> None:
 
         small = ("--configs", "4:1,4:2", "--seeds", "2", "--episodes", "500")
         sweep(*small)
-        summary = read("summary.csv")
+        summary = read("summary_rl.csv")
         check(
             "one summary row per game and mode, averaged over the seeds",
             len(summary) == 2 * len(MODES) and {r["n_seeds"] for r in summary} == {"2"},
@@ -128,7 +128,7 @@ def check_sweep() -> None:
         sweep(*small)
         check(
             "lost summaries are rebuilt without retraining",
-            read("summary.csv") == summary
+            read("summary_rl.csv") == summary
             and all(f.stat().st_mtime_ns == t for f, t in before.items()),
         )
 

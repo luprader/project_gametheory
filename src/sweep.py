@@ -127,7 +127,7 @@ def aggregate(out_dir: Path, manifest: dict) -> None:
     lengths.sort(key=lambda r: (*key(r), r["length"]))
     by_depth.sort(key=lambda r: (*key(r), r["depth"], r["pan_size"]))
     for filename, rows, fields in [
-        ("summary.csv", summary, SUMMARY_FIELDS),
+        ("summary_bi.csv", summary, SUMMARY_FIELDS),
         ("length_distribution.csv", lengths, LENGTH_FIELDS),
         ("measurements_by_depth.csv", by_depth, DEPTH_FIELDS),
     ]:

@@ -2,7 +2,7 @@
 
 Both players follow the moves with the highest Q-value (exact ties are split
 evenly, untried legal moves count as 0) and all probabilities are computed
-exactly, not by simulation. Column names match ``results/sweep/summary.csv``.
+exactly, not by simulation. Column names match ``results/sweep/summary_bi.csv``.
 
 In a state that training never visited the Q-table says nothing. From there
 on both players move uniformly at random until the game ends, and
@@ -318,7 +318,7 @@ def read_seed_rows(out_dir: Path) -> list[dict[str, Any]]:
 
 
 def write_summaries(rows: Sequence[Mapping[str, Any]], out_dir: Path) -> None:
-    """Write ``summary_by_seed.csv`` and its seed averages, ``summary.csv``.
+    """Write ``summary_by_seed.csv`` and its seed averages, ``summary_rl.csv``.
 
     Metrics are means over seeds with population standard deviations, except
     ``min_length`` / ``max_length``, which are the extremes over all seeds.
@@ -343,7 +343,7 @@ def write_summaries(rows: Sequence[Mapping[str, Any]], out_dir: Path) -> None:
             out[metric] = fmean(values)
             out[f"{metric}_std"] = pstdev(values)
         summary.append(out)
-    write_csv(out_dir / "summary.csv", summary, SUMMARY_FIELDS)
+    write_csv(out_dir / "summary_rl.csv", summary, SUMMARY_FIELDS)
 
 
 def main() -> None:
