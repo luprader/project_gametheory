@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-MODES = ("identification", "information_gain", "cumulative_ratio")
+MODES = ("identification", "information_gain", "cumulative_ratio", "partial_identification")
 SUMMARY_FIELDS = [
     "n_coins",
     "counterfeit_count",

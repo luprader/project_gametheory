@@ -21,7 +21,7 @@ from balance_puzzle import (
     possible_measurements,
 )
 
-type PayoffMode = Literal["identification", "information_gain", "cumulative_ratio"]
+type PayoffMode = Literal["identification", "information_gain", "cumulative_ratio", "partial_identification"]
 type Core = dict[str, Any]
 
 __all__ = [
@@ -255,6 +255,9 @@ def _edge_rewards(core: Core, mode: PayoffMode) -> array[float]:
             if value is None:
                 if mode == "identification":
                     value = 1.0 if sizes[cb] == 1 else 0.0
+                elif mode == "partial_identification":
+                    s0 = sizes[int(node_belief[core["root"]])]
+                    value = (s0 - sizes[cb]) / (s0 - 1) - (s0 - sizes[pb]) / (s0 - 1) if s0 > 1 else 0.0
                 else:
                     drop = ent[pb] - ent[cb]
                     value = (
@@ -709,6 +712,15 @@ def payoff(
     """
     if mode == "identification":
         return 1.0 if identified else 0.0
+
+    if mode == "partial_identification":
+        if initial_belief is None:
+            msg = "initial_belief is required for partial_identification payoff"
+            raise ValueError(msg)
+        s0 = len(initial_belief)
+        if s0 <= 1:
+            return 1.0
+        return (s0 - len(belief_state)) / (s0 - 1)
 
     if mode == "information_gain":
         if prior_belief is None:
