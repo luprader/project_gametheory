@@ -662,6 +662,11 @@ def assign_payoffs(
     def value(prior: BeliefState, belief: BeliefState, identified: bool) -> float:
         if mode == "identification":
             return 1.0 if identified else 0.0
+        if mode == "partial_identification":
+            initial_size = len(initial_belief)
+            if initial_size <= 1:
+                return 0.0
+            return (len(prior) - len(belief)) / (initial_size - 1)
         drop = entropy_of(prior) - entropy_of(belief)
         if mode == "information_gain":
             return drop
