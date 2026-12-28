@@ -16,10 +16,15 @@ import random
 from collections import defaultdict
 from functools import lru_cache
 from itertools import combinations
+from pathlib import Path
+from typing import Any
 import numpy as np
 
 from balance_puzzle import get_outcome, possible_measurements
 from game_theory import payoff  # <- adjust to the file name of your payoff module
+
+# Where export_q_tables writes when the prefix names no folder.
+Q_TABLE_DIR = Path(__file__).resolve().parent.parent / "results" / "rl" / "q_table"
 
 
 class BalanceGame:
@@ -64,12 +69,14 @@ class BalanceGame:
 
 
 def _argmax(values, actions):
-    best = max(values(a) for a in actions)
-    return random.choice([a for a in actions if values(a) == best])
+    vals = [values(a) for a in actions]
+    best = max(vals)
+    return random.choice([a for a, v in zip(actions, vals) if v == best])
 
 
 def train(game, episodes=100_000, gamma=1.0, alpha_min=0.02,
-          eps_start=1.0, eps_end=0.05, seed=0, on_move=None):
+          eps_start=1.0, eps_end=0.05, seed=0, on_move=None,
+          return_counts=False) -> Any:
     """Independent tabular Q-learning, one table per player.
 
     gamma is per ply: a player's bootstrap spans two plies (own move, then
@@ -81,6 +88,10 @@ def train(game, episodes=100_000, gamma=1.0, alpha_min=0.02,
     (explored = the action was the random epsilon choice). It must not change
     Q or use the `random` module, or training results will change. Used by
     q_convergence.py to measure how often optimal moves are played.
+
+    Only moves that were actually played get an entry in Q; a missing entry
+    counts as 0. With return_counts=True, returns (Q, N), where N holds the
+    number of updates per (state, action).
     """
     random.seed(seed)
     Q = [defaultdict(float), defaultdict(float)]
@@ -106,14 +117,14 @@ def train(game, episodes=100_000, gamma=1.0, alpha_min=0.02,
             acts = game.actions(state)
             if pending[p]:  # close this player's previous move with a bootstrap
                 key, r = pending[p]
-                update(p, key, r + gamma**2 * max(Q[p][(state, b)] for b in acts))
+                update(p, key, r + gamma**2 * max(Q[p].get((state, b), 0.0) for b in acts))
                 pending[p] = None
 
             explored = random.random() < eps
             if explored:
                 a = random.choice(acts)
             else:
-                a = _argmax(lambda b: Q[p][(state, b)], acts)
+                a = _argmax(lambda b: Q[p].get((state, b), 0.0), acts)
             if on_move is not None:
                 on_move(ep, p, state, a, explored, Q)
 
@@ -126,7 +137,7 @@ def train(game, episodes=100_000, gamma=1.0, alpha_min=0.02,
             pending[p] = [(state, a), r]
             state = nxt
 
-    return Q
+    return (Q, N) if return_counts else Q
 
 
 def solve_exact(game, gamma=1.0):
@@ -167,7 +178,7 @@ def evaluate(game, Q, n=20_000, seed=1):
         true_type, state = random.choice(game.initial), game.root()
         while True:
             p = len(state[1]) % 2
-            a = _argmax(lambda b: Q[p][(state, b)], game.actions(state))
+            a = _argmax(lambda b: Q[p].get((state, b), 0.0), game.actions(state))
             state, r, done = game.step(state, a, true_type)
             tot[p] += r
             length += 1
@@ -183,7 +194,14 @@ def name(game, a):
 def export_q_tables(game, Q, prefix="q_table", meta=None):
     """Write one CSV per player: rows = information states (belief, used),
     columns = measurements. Only states where that player is the mover are
-    listed. Blank cell = measurement already used (illegal) in that state."""
+    listed. Blank cell = measurement already used (illegal) in that state.
+
+    A prefix without a folder is written to results/rl/q_table in the repo,
+    wherever Python was started; a prefix with a folder is used as given."""
+    prefix = Path(prefix)
+    if prefix.parent == Path("."):
+        prefix = Q_TABLE_DIR / prefix
+    prefix.parent.mkdir(parents=True, exist_ok=True)
     names = [name(game, a) for a in range(len(game.measurements))]
     meta = meta or {}
     mode_text = {
@@ -211,8 +229,8 @@ def export_q_tables(game, Q, prefix="q_table", meta=None):
             for s in states:
                 belief, used = s
                 acts = game.actions(s)
-                row = [Q[p][(s, a)] if a in acts else "" for a in range(len(names))]
-                best = max(acts, key=lambda a: Q[p][(s, a)])
+                row = [Q[p].get((s, a), 0.0) if a in acts else "" for a in range(len(names))]
+                best = max(acts, key=lambda a: Q[p].get((s, a), 0.0))
                 w.writerow([
                     " ".join("".join(t) for t in belief),
                     "; ".join(names[a] for a in sorted(used)) or "-",

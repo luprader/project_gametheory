@@ -2,3 +2,4 @@
 src/CLAUDE.md
 __pycache__/
 q_table_*.csv
+results/rl/q_table/

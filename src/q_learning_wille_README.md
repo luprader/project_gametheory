@@ -113,7 +113,7 @@ Plays `n` games with both agents acting **greedily** with respect to their Q-tab
 Returns a readable label for measurement `a`, e.g. `"AB v CD"`.
 
 ### `export_q_tables(game, Q, prefix="q_table")`
-Writes one CSV per player: `{prefix}_player1.csv` and `{prefix}_player2.csv`. It returns the list of file paths.
+Writes one CSV per player: `{prefix}_player1.csv` and `{prefix}_player2.csv`. A prefix without a folder is written to `results/rl/q_table/`; a prefix with a folder is used as given. It returns the list of file paths.
 
 | Column | Content |
 |---|---|
@@ -157,7 +157,7 @@ python <script_name>.py identification 0.9
 
 - **Independent learners.** Each agent treats the opponent as part of the environment, so learning is non-stationary. Convergence to the exact solution is expected in this small game but is not guaranteed in general.
 - **Shared belief.** Because beliefs are public, the state does not include the true type. The true type is used only inside `step` to generate outcomes.
-- **Defaultdict side effects.** Reading `Q[p][(state, a)]` inserts a key with value 0.0. As a result the exported CSVs can contain states that were only *looked up* (for example during evaluation), and untried actions appear as `0.0000`.
+- **Sparse tables.** Only moves that were actually played have an entry in `Q`; reading uses `.get`, and a missing entry counts as 0. Exported CSVs still show legal but untried actions as `0.0000`.
 - **Tie-breaking.** `_argmax` breaks ties randomly (training and evaluation), while `export_q_tables` picks the first maximum, and `solve_exact` continues with the lowest-index optimal action. Reported "best actions" may therefore differ between tools when values are tied.
 - **Reproducibility.** `random.seed` is set in `train` (`seed=0`) and `evaluate` (`seed=1`).
 - **Scale.** The number of states grows quickly with more coins or more counterfeits, since the table is indexed by `(belief, used)` and each measurement is a distinct action.

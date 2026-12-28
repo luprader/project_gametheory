@@ -706,9 +706,9 @@ def payoff(
         belief_state: The posterior belief state after the measurement.
         identified: Whether the counterfeit is uniquely identified.
         prior_belief: Belief state before the measurement (required for
-            ``information_gain`` and ``cumulative_ratio``).
+            every mode except ``identification``).
         initial_belief: Belief state at the root of the tree (required for
-            ``cumulative_ratio``).
+            ``cumulative_ratio`` and ``partial_identification``).
         mode: Payoff scheme to use.
 
     Raises:
@@ -719,13 +719,18 @@ def payoff(
         return 1.0 if identified else 0.0
 
     if mode == "partial_identification":
+        # This move's share of the scenarios to rule out, so a player's move
+        # rewards add up to the progress that player made.
+        if prior_belief is None:
+            msg = "prior_belief is required for partial_identification payoff"
+            raise ValueError(msg)
         if initial_belief is None:
             msg = "initial_belief is required for partial_identification payoff"
             raise ValueError(msg)
         s0 = len(initial_belief)
         if s0 <= 1:
-            return 1.0
-        return (s0 - len(belief_state)) / (s0 - 1)
+            return 0.0
+        return (len(prior_belief) - len(belief_state)) / (s0 - 1)
 
     if mode == "information_gain":
         if prior_belief is None:
