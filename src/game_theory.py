@@ -669,31 +669,6 @@ def assign_payoffs(
     root = tree.graph["root"]
     initial_belief = tree.nodes[root]["belief_state"]
     tree.graph["payoff_mode"] = mode
-    entropy_by_size: dict[int, float] = {}
-
-    def entropy_of(belief: BeliefState) -> float:
-        size = len(belief)
-        value = entropy_by_size.get(size)
-        if value is None:
-            value = log2(size) if size > 1 else 0.0
-            entropy_by_size[size] = value
-        return value
-
-    initial_entropy = entropy_of(initial_belief)
-
-    def value(prior: BeliefState, belief: BeliefState, identified: bool) -> float:
-        if mode == "identification":
-            return 1.0 if identified else 0.0
-        if mode == "partial_identification":
-            return (
-                1.0
-                if _determined_counterfeits(belief) - _determined_counterfeits(prior)
-                else 0.0
-            )
-        drop = entropy_of(prior) - entropy_of(belief)
-        if mode == "information_gain":
-            return drop
-        return drop / initial_entropy if initial_entropy else 0.0
 
     for node in tree.nodes:
         attrs = tree.nodes[node]
@@ -701,17 +676,21 @@ def assign_payoffs(
         prior_belief = (
             tree.nodes[parent]["belief_state"] if parent is not None else initial_belief
         )
-        attrs["payoff"] = value(
-            prior_belief,
+        attrs["payoff"] = payoff(
             attrs["belief_state"],
             attrs["identified"],
+            prior_belief=prior_belief,
+            initial_belief=initial_belief,
+            mode=mode,
         )
 
     for source, target, attrs in tree.edges(data=True):
-        attrs["reward"] = value(
-            tree.nodes[source]["belief_state"],
+        attrs["reward"] = payoff(
             tree.nodes[target]["belief_state"],
             tree.nodes[target]["identified"],
+            prior_belief=tree.nodes[source]["belief_state"],
+            initial_belief=initial_belief,
+            mode=mode,
         )
 
 
