@@ -1,13 +1,14 @@
 """Sweep solver + policy evaluation over (coins, counterfeits, payoff mode).
 
-Each configuration and payoff mode runs in a subprocess with a timeout, so one
-infeasible cell cannot hang the sweep: its status is recorded in
+Each configuration and payoff mode runs in a subprocess, optionally with a
+timeout (none by default), so one infeasible cell cannot hang the sweep: its
+status is recorded in
 ``manifest.csv`` and successful cells are aggregated into CSVs in
 ``results/sweep/`` after every cell. Re-running skips saved
 ``(configuration, mode)`` cells unless ``--force`` is given, so new payoff modes
 only compute the missing cells.
 
-Usage: python src/sweep.py [--timeout 1800] [--configs 4:1,7:2] [--force]
+Usage: python src/sweep.py [--timeout SECONDS] [--configs 4:1,7:2] [--force]
 """
 
 import argparse
@@ -143,7 +144,7 @@ def aggregate(out_dir: Path, manifest: dict) -> None:
 
 
 def parse_configs(text: str | None) -> list[tuple[int, int]]:
-    """Parse ``n:k,n:k`` pairs, or default to n=4..9, k at most n/2."""
+    """Parse ``n:k,n:k`` pairs, or default to n=4..9 k=1,2 except (9,2), plus (6,3), (7,3)."""
     if text:
         configs = []
         for pair in text.split(","):
@@ -151,13 +152,19 @@ def parse_configs(text: str | None) -> list[tuple[int, int]]:
                 n_text, k_text = pair.split(":")
                 configs.append((int(n_text), int(k_text)))
         return configs
-    return [(n, k) for n in range(4, 10) for k in range(1, n // 2 + 1)]
+    configs = [
+        (n, k)
+        for n in range(4, 10)
+        for k in (1, 2)
+        if (n, k) != (9, 2)
+    ]
+    return sorted(configs + [(6, 3), (7, 3)])
 
 
 def main() -> None:
     """Run the sweep (or one worker subprocess with ``--worker``)."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--timeout", type=float, default=1800)
+    parser.add_argument("--timeout", type=float, default=None)
     parser.add_argument("--configs", default=None)
     parser.add_argument("--out", default="results/sweep")
     parser.add_argument("--force", action="store_true")
@@ -201,9 +208,11 @@ def main() -> None:
             if pickle_path.exists() and not args.force:
                 print(f"n={n_coins} k={k} mode={mode} cached", flush=True)
                 continue
+            timeout_text = (
+                "no timeout" if args.timeout is None else f"timeout {args.timeout:g}s"
+            )
             print(
-                f"n={n_coins} k={k} mode={mode} running "
-                f"(timeout {args.timeout:g}s)...",
+                f"n={n_coins} k={k} mode={mode} running ({timeout_text})...",
                 flush=True,
             )
             start = time.perf_counter()

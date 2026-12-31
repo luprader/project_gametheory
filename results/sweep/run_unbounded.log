@@ -1,0 +1,66 @@
+n=4 k=1 mode=identification cached
+n=4 k=1 mode=information_gain cached
+n=4 k=1 mode=cumulative_ratio cached
+n=4 k=1 mode=partial_identification cached
+n=4 k=2 mode=identification cached
+n=4 k=2 mode=information_gain cached
+n=4 k=2 mode=cumulative_ratio cached
+n=4 k=2 mode=partial_identification cached
+n=5 k=1 mode=identification cached
+n=5 k=1 mode=information_gain cached
+n=5 k=1 mode=cumulative_ratio cached
+n=5 k=1 mode=partial_identification cached
+n=5 k=2 mode=identification cached
+n=5 k=2 mode=information_gain cached
+n=5 k=2 mode=cumulative_ratio cached
+n=5 k=2 mode=partial_identification cached
+n=6 k=1 mode=identification cached
+n=6 k=1 mode=information_gain cached
+n=6 k=1 mode=cumulative_ratio cached
+n=6 k=1 mode=partial_identification cached
+n=6 k=2 mode=identification cached
+n=6 k=2 mode=information_gain cached
+n=6 k=2 mode=cumulative_ratio cached
+n=6 k=2 mode=partial_identification cached
+n=6 k=3 mode=identification cached
+n=6 k=3 mode=information_gain cached
+n=6 k=3 mode=cumulative_ratio cached
+n=6 k=3 mode=partial_identification cached
+n=7 k=1 mode=identification cached
+n=7 k=1 mode=information_gain cached
+n=7 k=1 mode=cumulative_ratio cached
+n=7 k=1 mode=partial_identification cached
+n=7 k=2 mode=identification cached
+n=7 k=2 mode=information_gain cached
+n=7 k=2 mode=cumulative_ratio cached
+n=7 k=2 mode=partial_identification cached
+n=7 k=3 mode=identification cached
+n=7 k=3 mode=information_gain cached
+n=7 k=3 mode=cumulative_ratio cached
+n=7 k=3 mode=partial_identification cached
+n=8 k=1 mode=identification cached
+n=8 k=1 mode=information_gain cached
+n=8 k=1 mode=cumulative_ratio cached
+n=8 k=1 mode=partial_identification cached
+n=8 k=2 mode=identification running (no timeout)...
+n=8 k=2 mode=identification ok in 3016.6s (MODE_DONE identification)
+n=8 k=2 mode=information_gain running (no timeout)...
+n=8 k=2 mode=information_gain ok in 2463.0s (MODE_DONE information_gain)
+n=8 k=2 mode=cumulative_ratio running (no timeout)...
+n=8 k=2 mode=cumulative_ratio ok in 2764.8s (MODE_DONE cumulative_ratio)
+n=8 k=2 mode=partial_identification running (no timeout)...
+n=8 k=2 mode=partial_identification ok in 2806.7s (MODE_DONE partial_identification)
+n=9 k=1 mode=identification cached
+n=9 k=1 mode=information_gain cached
+n=9 k=1 mode=cumulative_ratio cached
+n=9 k=1 mode=partial_identification running (no timeout)...
+n=9 k=1 mode=partial_identification ok in 190.3s (MODE_DONE partial_identification)
+n=9 k=2 mode=identification running (no timeout)...
+n=9 k=2 mode=identification failed in 3796.4s (OverflowError: signed integer is greater than maximum)
+n=9 k=2 mode=information_gain running (no timeout)...
+n=9 k=2 mode=information_gain failed in 3831.1s (OverflowError: signed integer is greater than maximum)
+n=9 k=2 mode=cumulative_ratio running (no timeout)...
+n=9 k=2 mode=cumulative_ratio failed in 3870.1s (OverflowError: signed integer is greater than maximum)
+n=9 k=2 mode=partial_identification running (no timeout)...
+n=9 k=2 mode=partial_identification failed in 3879.0s (OverflowError: signed integer is greater than maximum)
+done: results in results/sweep

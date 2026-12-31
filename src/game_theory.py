@@ -24,6 +24,18 @@ from balance_puzzle import (
 type PayoffMode = Literal["identification", "information_gain", "cumulative_ratio", "partial_identification"]
 type Core = dict[str, Any]
 
+
+def _determined_counterfeits(belief: BeliefState) -> frozenset[Coin]:
+    """Coins known to be counterfeit in every scenario of ``belief``."""
+    if not belief:
+        return frozenset()
+    determined = set(belief[0])
+    for scenario in belief[1:]:
+        determined.intersection_update(scenario)
+        if not determined:
+            break
+    return frozenset(determined)
+
 __all__ = [
     "assign_payoffs",
     "build_core",
@@ -245,6 +257,16 @@ def _edge_rewards(core: Core, mode: PayoffMode) -> array[float]:
     h0 = ent[int(node_belief[core["root"]])]
     nb_ = len(sizes)
     cache: dict[int, float] = {}
+    belief_states = core["belief_states"]
+    determined: dict[int, frozenset[Coin]] = {}
+
+    def determined_coin_set(bid: int) -> frozenset[Coin]:
+        result = determined.get(bid)
+        if result is None:
+            result = _determined_counterfeits(belief_states[bid])
+            determined[bid] = result
+        return result
+
     rewards = array("d", bytes(8 * len(e_child)))
     for src in range(len(node_belief)):
         pb = int(node_belief[src])
@@ -256,8 +278,8 @@ def _edge_rewards(core: Core, mode: PayoffMode) -> array[float]:
                 if mode == "identification":
                     value = 1.0 if sizes[cb] == 1 else 0.0
                 elif mode == "partial_identification":
-                    s0 = sizes[int(node_belief[core["root"]])]
-                    value = (s0 - sizes[cb]) / (s0 - 1) - (s0 - sizes[pb]) / (s0 - 1) if s0 > 1 else 0.0
+                    new_coins = determined_coin_set(cb) - determined_coin_set(pb)
+                    value = 1.0 if new_coins else 0.0
                 else:
                     drop = ent[pb] - ent[cb]
                     value = (
@@ -663,10 +685,11 @@ def assign_payoffs(
         if mode == "identification":
             return 1.0 if identified else 0.0
         if mode == "partial_identification":
-            initial_size = len(initial_belief)
-            if initial_size <= 1:
-                return 0.0
-            return (len(prior) - len(belief)) / (initial_size - 1)
+            return (
+                1.0
+                if _determined_counterfeits(belief) - _determined_counterfeits(prior)
+                else 0.0
+            )
         drop = entropy_of(prior) - entropy_of(belief)
         if mode == "information_gain":
             return drop
@@ -708,7 +731,7 @@ def payoff(
         prior_belief: Belief state before the measurement (required for
             every mode except ``identification``).
         initial_belief: Belief state at the root of the tree (required for
-            ``cumulative_ratio`` and ``partial_identification``).
+            ``cumulative_ratio``).
         mode: Payoff scheme to use.
 
     Raises:
@@ -719,18 +742,16 @@ def payoff(
         return 1.0 if identified else 0.0
 
     if mode == "partial_identification":
-        # This move's share of the scenarios to rule out, so a player's move
-        # rewards add up to the progress that player made.
+        # Reward each move that newly pins down at least one counterfeit coin.
         if prior_belief is None:
             msg = "prior_belief is required for partial_identification payoff"
             raise ValueError(msg)
-        if initial_belief is None:
-            msg = "initial_belief is required for partial_identification payoff"
-            raise ValueError(msg)
-        s0 = len(initial_belief)
-        if s0 <= 1:
-            return 0.0
-        return (len(prior_belief) - len(belief_state)) / (s0 - 1)
+        return (
+            1.0
+            if _determined_counterfeits(belief_state)
+            - _determined_counterfeits(prior_belief)
+            else 0.0
+        )
 
     if mode == "information_gain":
         if prior_belief is None:
